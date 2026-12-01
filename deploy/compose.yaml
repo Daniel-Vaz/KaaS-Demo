@@ -225,7 +225,7 @@ services:
     networks: [kaas]
 
   postgres:
-    image: docker.io/library/postgres:18
+    image: docker.io/library/postgres:19
     environment:
       - POSTGRES_USER=kaas
       - POSTGRES_PASSWORD=kaas
