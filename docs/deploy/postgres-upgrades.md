@@ -59,8 +59,8 @@ reads to the reconciler as "no clusters exist", and orphan GC would then destroy
 - **Scope:** only the platform's database is carried. Any other database in the old cluster is a
   refusal, not a silent loss.
 
-Installs of the chart from before PostgreSQL 18 kept their data at `pgdata/` on the volume, under
-PostgreSQL 16; the first start of the new chart migrates that too.
+Installs of the chart before 0.4.0 kept their data at `pgdata/` on the volume, under PostgreSQL 16;
+the first start of a newer chart migrates that too, straight to the current major.
 
 ## Rolling back
 
@@ -80,7 +80,7 @@ of the database:
 ```bash
 # Compose: the old major's directory, e.g. 18 after an upgrade to 19
 podman compose -f deploy/compose.yaml exec postgres rm -rf /var/lib/postgresql/18
-# Helm: likewise, or pgdata/ for an install that started before PostgreSQL 18
+# Helm: likewise, or pgdata/ for an install that started on a chart before 0.4.0
 kubectl exec statefulset/kaas-postgres -- rm -rf /var/lib/postgresql/pgdata
 ```
 

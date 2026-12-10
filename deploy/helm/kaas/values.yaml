@@ -529,7 +529,7 @@ postgres:
   # install: the pod's entrypoint migrates the old data on its next start, keeping the old directory
   # as a rollback point (docs/deploy/postgres-upgrades.md). Upgrade with --reset-then-reuse-values, not
   # --reuse-values, or Helm keeps the previous chart's default here and the new major never arrives.
-  image: docker.io/library/postgres:18
+  image: docker.io/library/postgres:19
   auth:
     username: kaas
     password: kaas
