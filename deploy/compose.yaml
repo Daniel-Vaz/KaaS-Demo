@@ -228,7 +228,7 @@ services:
   # mirrors it, and `make release-check` (CI) fails when the two differ. Bumping the major is safe - the
   # entrypoint below migrates the old data on the next start (docs/deploy/postgres-upgrades.md).
   postgres:
-    image: docker.io/library/postgres:18
+    image: docker.io/library/postgres:19
     # The official entrypoint, preceded by a major-version upgrade when `pgdata` holds an older major's
     # data. It lives in the chart (deploy/helm/kaas/files/) because Helm can only read files inside
     # its chart; this mount is what makes it ONE script for both deployment models. It runs inside
