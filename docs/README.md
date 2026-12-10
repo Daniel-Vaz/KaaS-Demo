@@ -31,6 +31,8 @@ Running KubeHarbor for others.
 - [**Golden images**](deploy/golden-images.md) - building the VM images with Packer.
 - [**Releasing**](deploy/releasing.md) - the tag-driven release workflow, and how to install a
   published version.
+- [**Upgrading PostgreSQL**](deploy/postgres-upgrades.md) - moving the platform's database to a new
+  major, rolling it back, and what the upgrade refuses to do.
 
 **Infrastructure providers**
 

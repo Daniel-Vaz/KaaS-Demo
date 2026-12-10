@@ -1262,6 +1262,41 @@ worker bakes OpenTofu with three provider plugins plus Ansible/Helm/kubectl, and
 under QEMU would dominate the pipeline for a platform nobody runs; adding arm64 is one line in
 `platforms`. *Production would* also sign with cosign and publish an SBOM per image.
 
+## PostgreSQL major upgrades
+
+Compose and the chart run **one** PostgreSQL major: the `postgres` image in `deploy/compose.yaml` is
+the source (Dependabot tracks it) and the chart's `postgres.image` mirrors it, enforced by
+`scripts/version.py` (`make release-check`, CI) - the same "a convention gets a mechanism" rule as
+`VERSION`. Raising it is a tag change, because both run the official image behind
+`deploy/helm/kaas/files/postgres-entrypoint.sh`, which migrates the volume's older-major data on the
+next start (operator guide: [`docs/deploy/postgres-upgrades.md`](docs/deploy/postgres-upgrades.md)).
+It lives in the chart because Helm reads only files inside its chart; Compose mounts it from there,
+so there is one script. Five things are load-bearing:
+
+- **Never initialise an empty database beside data.** An empty store is not a blank slate here: orphan
+  GC reads "no cluster rows" as "every VM is an orphan" and destroys the estate. The official 18+
+  entrypoint refuses beside an old `*/docker` directory, but not beside the chart's pre-18 `pgdata/`,
+  and <=17 images have no guard at all - so the wrapper scans every layout ever used and refuses
+  (newer major, two candidates of one major, every source already migrated) rather than guess.
+- **It runs inside the `postgres` container, not as a one-shot service or init step** in Compose:
+  compose starts a dependency while the previous `postgres` container still has the data directory
+  open, and two postmasters on one directory is corruption. (The StatefulSet would allow an init
+  container; one code path for both is worth more.)
+- **Dump/restore, not `pg_upgrade`.** pg_upgrade needs the two clusters' settings to match (18 turned
+  data checksums on by default) and both majors' binaries in one place; a dump needs neither. The old
+  binaries come from apt.postgresql.org at upgrade time, the source the official image already
+  carries - so an upgrade needs that egress once.
+- **Promote by rename, after verification; mark after promotion.** The new cluster is built in a
+  staging directory, restored in one transaction, and moved into place only once every table's row
+  count matches the source - a crash before the rename leaves nothing, so the next start retries. The
+  source is never modified (it is the rollback point) except for the `KAAS_MIGRATED_TO` marker,
+  written after the rename: "every source marked, no copy" is a state the scan refuses.
+- **Chart upgrades take `--reset-then-reuse-values`.** `--reuse-values` keeps the *outgoing* chart's
+  defaults, so a new `postgres.image` would never reach an existing install.
+
+*Production would* run a managed PostgreSQL (`postgres.enabled=false`) and upgrade it with
+`pg_upgrade --link` or logical replication in a planned window.
+
 ## Hard environment constraints
 
 - Everything runs in **Podman containers inside WSL2**; KVM/libvirtd works in WSL2.

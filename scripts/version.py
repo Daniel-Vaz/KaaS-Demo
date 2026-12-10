@@ -16,9 +16,20 @@ Deliberately NOT mirrored:
 
     deploy/helm/kaas/Chart.yaml   version      the CHART's own version, released on its own tag line
 
+`--check` also guards the PINS: third-party versions that both deployment models must share. They
+have no VERSION file of their own - the source is the copy Dependabot tracks, and the rest mirror it:
+
+    deploy/compose.yaml           postgres image   the source
+    deploy/helm/kaas/values.yaml  postgres.image   its mirror
+
+A drifted PostgreSQL pin means Compose and the chart run different majors, and a data directory only
+opens under the major that wrote it - so the two would no longer be the same platform. Bumping it is
+safe (the postgres entrypoint migrates the data; docs/deploy/postgres-upgrades.md), but a Dependabot
+PR only edits the source, so it fails this check until the mirror is moved with it.
+
 Usage:
     scripts/version.py                  # print the platform version
-    scripts/version.py --check          # verify every mirror matches VERSION (exit 1 on drift)
+    scripts/version.py --check          # verify every mirror matches VERSION, and every pin its source
     scripts/version.py --check 1.4.0    # ...and that VERSION is exactly 1.4.0 (the tag guard)
     scripts/version.py --set 1.4.0      # rewrite VERSION and every mirror
     scripts/version.py --chart-version  # print the CHART version (Chart.yaml `version`)
@@ -63,6 +74,25 @@ MIRRORS = [
 
 CHART_VERSION = re.compile(r"^version:\s*(\S+)\s*$", re.MULTILINE)
 
+# Each pin: (label, source, mirrors), every location a (path, pattern) whose group 1 is the value.
+# The patterns find `image:` inside one specific block - the compose `postgres` service (two-space
+# indent, so a `postgres:` under some depends_on can't match) and the chart's top-level `postgres:`.
+PINS = [
+    (
+        "PostgreSQL image",
+        (
+            ROOT / "deploy" / "compose.yaml",
+            re.compile(r"^  postgres:[ \t]*\n(?:    .*\n|[ \t]*\n)*?    image:[ \t]*(\S+)[ \t]*$", re.MULTILINE),
+        ),
+        [
+            (
+                ROOT / "deploy" / "helm" / "kaas" / "values.yaml",
+                re.compile(r"^postgres:[ \t]*\n(?:  .*\n|[ \t]*\n)*?  image:[ \t]*(\S+)[ \t]*$", re.MULTILINE),
+            ),
+        ],
+    ),
+]
+
 
 def die(msg: str) -> None:
     print(f"version: {msg}", file=sys.stderr)
@@ -95,6 +125,29 @@ def mirror_values():
         yield label, path, m.group(2) if "indent" in pattern.groupindex else m.group(1)
 
 
+def pin_value(label: str, path: Path, pattern) -> str:
+    m = pattern.search(path.read_text(encoding="utf-8"))
+    if not m:
+        die(f"could not find the {label} in {path.relative_to(ROOT)}")
+    return m.group(1).strip('"')
+
+
+def check_pins():
+    """Return (problems, summaries) for every pin: each mirror must equal its source."""
+    problems, summaries = [], []
+    for label, (src_path, src_pattern), mirrors in PINS:
+        want = pin_value(label, src_path, src_pattern)
+        for path, pattern in mirrors:
+            found = pin_value(label, path, pattern)
+            if found != want:
+                problems.append(
+                    f"{label} is {found} in {path.relative_to(ROOT)}, but {want} in "
+                    f"{src_path.relative_to(ROOT)} (the source)"
+                )
+        summaries.append(f"{label} {want}")
+    return problems, summaries
+
+
 def cmd_check(expected) -> int:
     version = read_version()
     problems = []
@@ -120,6 +173,8 @@ def cmd_check(expected) -> int:
             f"Chart.yaml version is {chart!r}, which is not MAJOR.MINOR.PATCH[-prerelease]"
         )
 
+    pin_problems, pins = check_pins()
+
     if problems:
         print("version: the platform version has drifted:", file=sys.stderr)
         for p in problems:
@@ -129,10 +184,22 @@ def cmd_check(expected) -> int:
             "\nsee docs/deploy/releasing.md.",
             file=sys.stderr,
         )
+    if pin_problems:
+        print("version: a pin shared by Compose and the chart has drifted:", file=sys.stderr)
+        for p in pin_problems:
+            print(f"  - {p}", file=sys.stderr)
+        print(
+            "\nMove the mirror to the source's value. A PostgreSQL major bump is safe - the"
+            "\nentrypoint migrates the data; see docs/deploy/postgres-upgrades.md.",
+            file=sys.stderr,
+        )
+    if problems or pin_problems:
         return 1
 
     print(f"version: {version} - VERSION, Chart.yaml appVersion and package.json agree")
     print(f"version: chart {chart} (versioned independently, released on `chart-v*`)")
+    for pin in pins:
+        print(f"version: {pin} - Compose and the chart agree")
     return 0
 
 

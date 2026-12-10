@@ -236,9 +236,13 @@ Pin the previous version. **Never move a published tag**: the digests are attest
 by tag, and a moved tag makes "which version is this?" unanswerable for everyone at once.
 
 ```bash
-helm upgrade kaas oci://ghcr.io/daniel-vaz/kaas-demo/charts/kaas --version 0.2.0 --reuse-values
+helm upgrade kaas oci://ghcr.io/daniel-vaz/kaas-demo/charts/kaas --version 0.2.0 --reset-then-reuse-values
 helm upgrade kaas ... --reuse-values --set image.tag=1.3.0   # images only, chart unchanged
 ```
+
+A chart-version change takes `--reset-then-reuse-values` (Helm 3.14+): plain `--reuse-values` keeps
+the *outgoing* chart's defaults, its PostgreSQL image among them. A rollback across a PostgreSQL major
+reopens the old major's untouched data directory - see [Upgrading PostgreSQL](postgres-upgrades.md).
 
 > [!WARNING]
 > Rolling the platform back does **not** roll the database schema back. Migrations run forward on
@@ -278,7 +282,7 @@ deploy:
     - run: |
         helm upgrade --install kaas \
           oci://ghcr.io/daniel-vaz/kaas-demo/charts/kaas \
-          --version ${{ needs.prepare.outputs.version }} --reuse-values
+          --version ${{ needs.prepare.outputs.version }} --reset-then-reuse-values
 ```
 
 It needs only the chart reference and a kubeconfig on the runner - no registry credential, since the

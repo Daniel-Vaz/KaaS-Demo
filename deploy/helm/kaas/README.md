@@ -48,7 +48,9 @@ Coordination lives in Postgres, not in any process - see
 - **shell** - no state between requests (each carries its own kubeconfig), so the API just points at
   the Service and Kubernetes spreads the load.
 - **postgres** - *not* replicated. It is the source of truth, and real HA Postgres is out of scope
-  for the demo. Point `postgres.external.dsn` at a managed instance for anything real.
+  for the demo. Point `postgres.external.dsn` at a managed instance for anything real. A new
+  `postgres.image` major migrates the data on the pod's next start - see
+  [Upgrading PostgreSQL](../../../docs/deploy/postgres-upgrades.md).
 
 ## Try it with no hypervisor
 

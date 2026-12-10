@@ -72,6 +72,9 @@ KubeHarbor works out of the box, and layers in these when you configure them:
   kubeconfig and signs every session - rotate it and the stored secrets no longer decrypt. Keep it
   stable in `.env`.
 - **DB migrations are forward-only** and run automatically at startup under an advisory lock.
+- **A new PostgreSQL major is a tag change.** Compose and the chart pin the same one, and the
+  `postgres` container migrates its own data on the next start, keeping the old data as a rollback
+  point. See [Upgrading PostgreSQL](postgres-upgrades.md).
 
 ## Versions, upgrades and rollbacks
 
