@@ -17,7 +17,7 @@ type: application
 # informational: `kaas.image` (templates/_helpers.tpl) resolves every image tag from it, so a
 # drifted appVersion makes `helm install` pull a platform nobody released. `make release-check`,
 # which CI runs on every PR, is what keeps them in step.
-version: 0.4.0
+version: 0.5.0
 appVersion: "0.3.4"
 
 keywords:

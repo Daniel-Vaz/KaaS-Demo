@@ -82,7 +82,7 @@ KubeHarbor is published as five container images and a Helm chart, released by p
 chart resolves its images from its own `appVersion`, so installing a version is all you do:
 
 ```bash
-helm install kaas oci://ghcr.io/daniel-vaz/kaas-demo/charts/kaas --version 0.4.0
+helm install kaas oci://ghcr.io/daniel-vaz/kaas-demo/charts/kaas --version 0.5.0
 ```
 
 A running deployment names itself at `GET /api/version` and in the portal's sidebar footer. How to cut
