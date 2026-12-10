@@ -74,22 +74,14 @@ MIRRORS = [
 
 CHART_VERSION = re.compile(r"^version:\s*(\S+)\s*$", re.MULTILINE)
 
-# Each pin: (label, source, mirrors), every location a (path, pattern) whose group 1 is the value.
-# The patterns find `image:` inside one specific block - the compose `postgres` service (two-space
-# indent, so a `postgres:` under some depends_on can't match) and the chart's top-level `postgres:`.
+# Each pin: (label, source, mirrors), every location a (path, block, indent, key): the value of
+# `key:` directly inside the YAML mapping `block:` that sits at `indent` spaces. The indent is what
+# tells the compose `postgres` service (two spaces) from a `postgres:` under some depends_on.
 PINS = [
     (
         "PostgreSQL image",
-        (
-            ROOT / "deploy" / "compose.yaml",
-            re.compile(r"^  postgres:[ \t]*\n(?:    .*\n|[ \t]*\n)*?    image:[ \t]*(\S+)[ \t]*$", re.MULTILINE),
-        ),
-        [
-            (
-                ROOT / "deploy" / "helm" / "kaas" / "values.yaml",
-                re.compile(r"^postgres:[ \t]*\n(?:  .*\n|[ \t]*\n)*?  image:[ \t]*(\S+)[ \t]*$", re.MULTILINE),
-            ),
-        ],
+        (ROOT / "deploy" / "compose.yaml", "postgres", 2, "image"),
+        [(ROOT / "deploy" / "helm" / "kaas" / "values.yaml", "postgres", 0, "image")],
     ),
 ]
 
@@ -125,20 +117,34 @@ def mirror_values():
         yield label, path, m.group(2) if "indent" in pattern.groupindex else m.group(1)
 
 
-def pin_value(label: str, path: Path, pattern) -> str:
-    m = pattern.search(path.read_text(encoding="utf-8"))
-    if not m:
-        die(f"could not find the {label} in {path.relative_to(ROOT)}")
-    return m.group(1).strip('"')
+def pin_value(label: str, path: Path, block: str, indent: int, key: str) -> str:
+    """Read `key:` inside `block:` by scanning lines. Not a regex: "any line of the block" and "a
+    blank line" are overlapping alternatives, and repeating them backtracks exponentially."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    head, child = " " * indent + block + ":", " " * (indent + 2) + key + ":"
+    for i, line in enumerate(lines):
+        if line.rstrip() != head:
+            continue
+        for body in lines[i + 1 :]:
+            if body.strip() and not body.startswith(" " * (indent + 1)):
+                break  # back at the block's own indent or shallower: the block has ended
+            if body.startswith(child):
+                value = body[len(child) :].strip().strip('"')
+                if value:
+                    return value
+        break
+    die(f"could not find the {label} in {path.relative_to(ROOT)}")
 
 
 def check_pins():
     """Return (problems, summaries) for every pin: each mirror must equal its source."""
     problems, summaries = [], []
-    for label, (src_path, src_pattern), mirrors in PINS:
-        want = pin_value(label, src_path, src_pattern)
-        for path, pattern in mirrors:
-            found = pin_value(label, path, pattern)
+    for label, source, mirrors in PINS:
+        src_path = source[0]
+        want = pin_value(label, *source)
+        for mirror in mirrors:
+            path = mirror[0]
+            found = pin_value(label, *mirror)
             if found != want:
                 problems.append(
                     f"{label} is {found} in {path.relative_to(ROOT)}, but {want} in "
