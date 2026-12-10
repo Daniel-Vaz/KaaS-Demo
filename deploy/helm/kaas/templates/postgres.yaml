@@ -11,7 +11,22 @@ project of its own, and faking it would be worse than admitting it. A single Sta
 
 For anything real: set `postgres.enabled=false` and point `postgres.external.dsn` (better: the
 `database-url` key of an existingSecret) at a managed instance. Nothing else in the chart changes.
+
+The container runs the official image behind files/postgres-entrypoint.sh, which upgrades the data
+in place when `postgres.image` moves to a newer major (and refuses rather than initialise an empty
+database beside data it cannot open). The same script is deploy/compose.yaml's entrypoint.
 */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullname }}-postgres-entrypoint
+  labels:
+    {{- include "kaas.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+data:
+  postgres-entrypoint.sh: |-
+{{ .Files.Get "files/postgres-entrypoint.sh" | indent 4 }}
+---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -30,10 +45,14 @@ spec:
       labels:
         {{- include "kaas.labels" . | nindent 8 }}
         app.kubernetes.io/component: postgres
+      annotations:
+        checksum/entrypoint: {{ .Files.Get "files/postgres-entrypoint.sh" | sha256sum }}
     spec:
       containers:
         - name: postgres
           image: {{ .Values.postgres.image }}
+          command: ["/usr/local/bin/kaas-postgres-entrypoint.sh"]
+          args: ["postgres"]
           ports:
             - name: postgres
               containerPort: 5432
@@ -47,10 +66,14 @@ spec:
                 secretKeyRef:
                   name: {{ include "kaas.secretName" . }}
                   key: postgres-password
-            # The image initialises the cluster in a subdirectory of the mount, so the volume's
-            # lost+found (on some storage classes) doesn't abort initdb.
-            - name: PGDATA
-              value: /var/lib/postgresql/data/pgdata
+          # A major-version upgrade (dump + restore) runs before the server listens. The startup probe
+          # gives it up to 30 minutes and holds the liveness probe off until then - otherwise the
+          # kubelet would restart the pod mid-restore, forever. An ordinary start passes in seconds.
+          startupProbe:
+            exec:
+              command: ["pg_isready", "-U", {{ .Values.postgres.auth.username | quote }}]
+            periodSeconds: 10
+            failureThreshold: 180
           readinessProbe:
             exec:
               command: ["pg_isready", "-U", {{ .Values.postgres.auth.username | quote }}]
@@ -64,10 +87,22 @@ spec:
           resources:
             {{- toYaml .Values.postgres.resources | nindent 12 }}
           volumeMounts:
+            # The 18+ layout: one mount, each major's data in its own <major>/docker subdirectory
+            # (the entrypoint sets PGDATA). An upgrade builds the new major beside the old one, and a
+            # storage class's lost+found at the volume root never sits inside a data directory.
+            # Until 18 this was mounted at .../data with PGDATA=.../data/pgdata; the entrypoint finds
+            # that `pgdata/` directory and migrates it.
             - name: data
-              mountPath: /var/lib/postgresql/data
-      {{- if not .Values.postgres.persistence.enabled }}
+              mountPath: /var/lib/postgresql
+            - name: entrypoint
+              mountPath: /usr/local/bin/kaas-postgres-entrypoint.sh
+              subPath: postgres-entrypoint.sh
       volumes:
+        - name: entrypoint
+          configMap:
+            name: {{ $fullname }}-postgres-entrypoint
+            defaultMode: 0755
+      {{- if not .Values.postgres.persistence.enabled }}
         - name: data
           emptyDir: {}
       {{- end }}

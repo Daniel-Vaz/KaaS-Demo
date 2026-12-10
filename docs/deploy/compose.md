@@ -182,6 +182,10 @@ image (a baked filesystem mirror, so `init` never contacts a registry), and each
 them on the next reconcile - so a provider upgrade is safe. The one thing you must **not** change is
 `KAAS_SECRET_KEY`.
 
+A new PostgreSQL major is no exception: bump the `postgres` image tag and `make up` recreates the
+container, which migrates `pgdata` to the new major before it starts and leaves the old major's data
+beside it as a rollback point. See [Upgrading PostgreSQL](postgres-upgrades.md).
+
 ## Where to next
 
 - Your provider's specifics: [libvirt](providers/libvirt.md), [vSphere](providers/vsphere.md),

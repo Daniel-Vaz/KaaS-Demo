@@ -131,7 +131,7 @@ help: ## Show this help
 	@echo ""
 	@echo "  Releases (tag-driven; see docs/deploy/releasing.md):"
 	@echo "    make version                 Print the platform version and the chart version"
-	@echo "    make release-check           Verify VERSION, Chart.yaml appVersion and package.json agree"
+	@echo "    make release-check           Verify VERSION, Chart.yaml appVersion and package.json agree (+ the Postgres pin)"
 	@echo "    make bump VERSION=1.4.0      Rewrite the platform version everywhere it is mirrored"
 	@echo "    make chart-package           Package the Helm chart into dist/ (what the release job pushes)"
 	@echo ""
@@ -304,7 +304,7 @@ images-push: images ## Build and push the images the chart pulls
 version: ## Print the platform version and the chart version
 	@scripts/version.py --check
 
-release-check: ## Verify VERSION, Chart.yaml appVersion and package.json all agree (run by CI)
+release-check: ## Verify VERSION, Chart.yaml appVersion and package.json all agree, and Compose + the chart pin one Postgres (run by CI)
 	@scripts/version.py --check
 
 bump: ## Rewrite the platform version everywhere it is mirrored: make bump VERSION=1.4.0

@@ -224,22 +224,37 @@ services:
       retries: 30
     networks: [kaas]
 
+  # The image tag is the SOURCE of the platform's PostgreSQL version: the chart's `postgres.image`
+  # mirrors it, and `make release-check` (CI) fails when the two differ. Bumping the major is safe - the
+  # entrypoint below migrates the old data on the next start (docs/deploy/postgres-upgrades.md).
   postgres:
     image: docker.io/library/postgres:18
+    # The official entrypoint, preceded by a major-version upgrade when `pgdata` holds an older major's
+    # data. It lives in the chart (deploy/helm/kaas/files/) because Helm can only read files inside
+    # its chart; this mount is what makes it ONE script for both deployment models. It runs inside
+    # THIS container rather than as a one-shot service on purpose: compose would start a one-shot
+    # while the previous postgres container still had the same data directory open.
+    entrypoint: /usr/local/bin/kaas-postgres-entrypoint.sh
+    command: postgres
     environment:
       - POSTGRES_USER=kaas
       - POSTGRES_PASSWORD=kaas
       - POSTGRES_DB=kaas
     volumes:
       # 18+'s image stores data in a major-version-specific subdirectory it creates itself under
-      # this mount, so it must be the parent dir - not /var/lib/postgresql/data as with <=17.
+      # this mount, so it must be the parent dir - not /var/lib/postgresql/data as with <=17. That is
+      # also what lets an upgrade build the new major beside the old one, on the same volume.
       - pgdata:/var/lib/postgresql
+      - ./helm/kaas/files/postgres-entrypoint.sh:/usr/local/bin/kaas-postgres-entrypoint.sh:ro
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U kaas"]
       interval: 3s
       timeout: 3s
       retries: 20
+      # A major-version upgrade (dump + restore) runs before the server listens. Failures inside this
+      # window don't count, and an ordinary start is healthy within seconds regardless.
+      start_period: 30m
     networks: [kaas]
 
 networks:

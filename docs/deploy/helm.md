@@ -122,6 +122,10 @@ addresses in NetBox.
   frozen and the Terminal won't work.
 - **Postgres is not replicated** by the chart. Point `postgres.external.dsn` at a managed instance for
   anything real.
+- **Change chart versions with `--reset-then-reuse-values`, not `--reuse-values`.** The latter keeps
+  the previous chart's *defaults*, so a new chart's `postgres.image` (or any other new default) never
+  arrives. A new PostgreSQL major is otherwise safe to take: the pod migrates its data on the next
+  start - see [Upgrading PostgreSQL](postgres-upgrades.md).
 - **Setting `image.tag` overrides `appVersion` for all five images.** That is the rollback / local-build
   path, not the everyday one - a released chart already names the platform it was tested against. To
   move a single component (a hotfix), use `image.tags.<component>` instead. See
