@@ -1,5 +1,5 @@
 // Package quota guards against oversubscribing an infrastructure - a first-class feature, not an
-// afterthought (VMs oversubscribe a laptop fast). See docs/architecture.md.
+// afterthought (VMs oversubscribe a laptop fast). See docs/concepts/architecture.md.
 //
 // Everything here is scoped to ONE infrastructure at a time: each provider has its own ceiling
 // (the KVM host's cores, the vSphere cluster's budget), each user holds a separate grant on each,

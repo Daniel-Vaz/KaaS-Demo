@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/Daniel-Vaz/KaaS-demo/internal/procstream"
+	"github.com/Daniel-Vaz/KaaS-demo/internal/provision"
 )
 
 // This file implements provision.NodePowerer and provision.NodeReplacer for libvirt/KVM - the two
@@ -70,15 +71,17 @@ func (p *Provisioner) PowerOnNode(ctx context.Context, clusterID, vmName string)
 // rolling OS replacement, and the node_disks role re-adopts them - mkfs is guarded by a blkid check
 // - so a repaired node comes back with its storage intact. Including them here would silently make
 // automatic repair destructive to user data, which is the one thing it must never be.
-func (p *Provisioner) ReplaceNode(ctx context.Context, clusterID, vmName string) error {
-	ws, err := p.run.EnsureWorkspace(clusterID)
-	if err != nil {
-		return fmt.Errorf("tofu: %w", err)
-	}
-	// The module keys these resources with for_each on the node name (infra/libvirt/main.tf), so the
-	// addresses are stable across scale operations - unlike a count index, which shifts under every
-	// node added or removed and would point -replace at the wrong VM.
-	addrs := []string{
+func (p *Provisioner) ReplaceNode(ctx context.Context, clusterID string, netSpec provision.NetworkSpec, specs []provision.NodeSpec, vmName string) error {
+	_, err := p.converge(ctx, clusterID, netSpec, specs, vmName)
+	return err
+}
+
+// rebuildAddrs are the resources that make up one node, minus its extra disks. The module keys them
+// with for_each on the node name (infra/libvirt/main.tf), so the addresses are stable across scale
+// operations - unlike a count index, which shifts under every node added or removed and would point
+// -replace at the wrong VM.
+func rebuildAddrs(vmName string) []string {
+	return []string{
 		fmt.Sprintf("libvirt_domain.node[%q]", vmName),
 		fmt.Sprintf("libvirt_volume.node[%q]", vmName),
 		// The cloud-init disk is per-node and cheap; re-creating it alongside guarantees the rebuilt
@@ -88,20 +91,6 @@ func (p *Provisioner) ReplaceNode(ctx context.Context, clusterID, vmName string)
 		fmt.Sprintf("libvirt_cloudinit_disk.node[%q]", vmName),
 		fmt.Sprintf("libvirt_volume.cloudinit[%q]", vmName),
 	}
-	// Same ordering contract as EnsureNodes, and it bites harder here: apply is about to destroy this
-	// domain, and a domain destroyed while an extra disk is attached leaves tofu holding a volume
-	// reference it can no longer resolve - which wedges every later refresh, including destroy. So
-	// detach first, replace, then re-attach.
-	if err := p.detachDisksForNode(ctx, clusterID, vmName); err != nil {
-		return fmt.Errorf("tofu: detach disks before replace: %w", err)
-	}
-	if _, err := p.run.ApplyReplacing(ctx, ws, clusterID, addrs); err != nil {
-		return err
-	}
-	if err := p.attachNewDisks(ctx, clusterID, ws, nil); err != nil {
-		return fmt.Errorf("tofu: re-attach disks after replace: %w", err)
-	}
-	return nil
 }
 
 // detachDisksForNode detaches every extra disk currently attached to one domain, leaving its volumes

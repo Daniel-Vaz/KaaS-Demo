@@ -2,7 +2,7 @@
 // session on a cluster VM. It runs on the dedicated, host-networked node-ssh sandbox
 // (cmd/node-ssh-agent, deploy/Containerfile.nodessh, the `nodessh` compose service) - the only
 // place that holds the platform's VM SSH key and can route to the cluster subnets
-// (docs/networking.md).
+// (docs/deploy/providers/libvirt.md).
 //
 // It serves exactly one endpoint, GET /node-ssh, and starts exactly one kind of process: `ssh` to a
 // caller-named node IP (internal/nodessh/sshpty). That single-purpose shape is the sandbox's
@@ -18,11 +18,11 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
 
+	"github.com/Daniel-Vaz/KaaS-demo/internal/httpserve"
 	"github.com/Daniel-Vaz/KaaS-demo/internal/nodessh"
 	"github.com/Daniel-Vaz/KaaS-demo/internal/nodessh/sshpty"
 	"github.com/Daniel-Vaz/KaaS-demo/internal/shell"
@@ -51,15 +51,8 @@ func (a *Agent) Serve(ctx context.Context, addr string) error {
 	mux.HandleFunc("GET /node-ssh", a.handleSSH)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	srv := &http.Server{Addr: addr, Handler: mux}
-	go func() {
-		<-ctx.Done()
-		_ = srv.Shutdown(context.Background())
-	}()
 	a.log.Info("node-ssh agent listening", "addr", addr, "auth", a.token != "")
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
+	return httpserve.Run(ctx, srv)
 }
 
 func (a *Agent) handleSSH(w http.ResponseWriter, r *http.Request) {

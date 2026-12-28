@@ -30,7 +30,7 @@
 #           tier from `shell` because it holds the VM key and runs no PTY - see internal/nodessh.
 #
 # The one thing that is NOT replicated is Postgres: it is the single source of truth, and running a
-# real HA Postgres is out of scope for the demo (docs/architecture.md lists platform HA as
+# real HA Postgres is out of scope for the demo (CLAUDE.md lists platform HA as
 # deliberately stubbed).
 name: kaas-demo
 
@@ -76,7 +76,7 @@ services:
     scale: ${WORKER:-2}
 
   # A second exec-agent sandbox. It is a distinct SERVICE rather than `--scale shell=2` because the
-  # sandbox is host-networked (the only route to the cluster VM subnets - docs/networking.md), so
+  # sandbox is host-networked (the only route to the cluster VM subnets - docs/deploy/providers/libvirt.md), so
   # each instance needs its own port on the shared host loopback; replicas of one service would all
   # try to bind :8082. Everything else about it is identical to `shell` - same unprivileged,
   # secret-free image (deploy/Containerfile.shell). On a multi-host deployment this is instead one

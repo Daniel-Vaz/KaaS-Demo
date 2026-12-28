@@ -1,5 +1,5 @@
 // Package proxy is the API-side nodessh.Backend for real mode. The API has no network route to a
-// cluster VM (docs/networking.md), so it dials the host-networked node-ssh sandbox, sends the
+// cluster VM (docs/deploy/providers/libvirt.md), so it dials the host-networked node-ssh sandbox, sends the
 // session handshake, and then bridges frames between the browser terminal and the sandbox's ssh
 // client. After the handshake the API is a dumb byte pipe.
 //

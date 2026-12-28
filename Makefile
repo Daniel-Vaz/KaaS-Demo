@@ -67,7 +67,7 @@ HARBOR       := $(if $(wildcard deploy/harbor/harbor.yml),-f deploy/compose.harb
 
 # Replica counts for `make up-scale` (override on the command line: make up-scale API=3 WORKER=4).
 # Postgres is deliberately NOT scaled - it is the single source of truth, and real HA Postgres is
-# out of scope (docs/architecture.md).
+# out of scope (docs/concepts/architecture.md).
 WEB          ?= 2
 API          ?= 2
 WORKER       ?= 2
@@ -113,7 +113,7 @@ help: ## Show this help
 	@echo "    make web-dev     Vite dev server on :5173, proxying /api -> localhost:8080"
 	@echo "    make web-build   Production build of the portal (type-check + vite build)"
 	@echo ""
-	@echo "  Static browser demo (the whole control plane as WebAssembly; see docs/demo.md):"
+	@echo "  Static browser demo (the whole control plane as WebAssembly; see docs/deploy/browser-demo.md):"
 	@echo "    make demo-dev    Vite dev server running the in-browser demo (no API needed)"
 	@echo "    make demo-build  Build the complete static site into web/portal/dist"
 	@echo "    make demo-wasm   Build just the WebAssembly control plane into public/demo"
@@ -372,7 +372,7 @@ web-build: ## Production build of the portal (type-check + vite build)
 #
 # The whole control plane compiled to WebAssembly (cmd/demo-wasm) plus a portal build that talks to
 # it in-page instead of over the network - so the product can be published as a static site with no
-# backend, no database and nothing to attack. See docs/demo.md.
+# backend, no database and nothing to attack. See docs/deploy/browser-demo.md.
 #
 # The module goes into the portal's public/ so Vite copies it verbatim: it must stay a separate
 # file the browser can stream and cache, not something bundled. It is gitignored - it is a build
@@ -492,7 +492,7 @@ golden-images:
 #   source .env && make golden-image-vsphere [OS_NAME=.. K8S_VERSION=.. SEED_TEMPLATE=..]
 #
 # Connection/placement come from the KAAS_VSPHERE_* environment (the same values the worker uses).
-# Requires the seed template imported once per OS - see docs/infrastructure.md for the `govc
+# Requires the seed template imported once per OS - see docs/deploy/golden-images.md for the `govc
 # import.ova` invocation. Skips the build if the template already exists.
 #
 # After Packer builds it, cmd/vsphere-prep strips the vApp/OVF config the template inherits from
@@ -534,7 +534,7 @@ golden-image-vsphere:
 #   source .env && make golden-image-proxmox [OS_NAME=.. K8S_VERSION=.. SEED_TEMPLATE=..]
 #
 # Connection/placement come from the KAAS_PROXMOX_* environment (the same values the worker uses).
-# Requires the seed template created once per OS - see docs/infrastructure.md / the packer file's
+# Requires the seed template created once per OS - see docs/deploy/golden-images.md / the packer file's
 # header for the `qm` commands. Unlike vSphere there is no post-build prep step (Proxmox has no vApp
 # config to strip). Proxmox rejects a duplicate template name, so destroy an existing one to rebuild.
 golden-image-proxmox:

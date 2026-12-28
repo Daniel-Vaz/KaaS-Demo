@@ -78,7 +78,8 @@ all demoable under `make up-fake` with no Vault at all.
 ## Recovering lost Vault state
 
 Vault's state must outlive its container, because `VaultWired` **latches**: once a cluster is wired,
-nothing clears the marker, so the reconcile loop never re-provisions its path. `EnsurePlatform` (the
+only adding the external-secrets add-on back to it clears the marker, so the reconcile loop does not
+re-provision its path by itself. `EnsurePlatform` (the
 mount, the admin policy, the auth backend) is likewise logged-not-fatal and runs only at leader
 startup. So if Vault loses its data - the `vaultdata` volume removed, an external Vault rebuilt, or a
 Helm deployment left on the subchart's in-memory dev mode - restarting things is not enough.

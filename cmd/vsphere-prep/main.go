@@ -18,7 +18,7 @@
 // Removing the vApp config leaves exactly one cloud-init transport (guestinfo → DataSourceVMware),
 // which is what infra/vsphere/main.tf targets. Idempotent: a template with no vApp config is left
 // alone. Run by `make golden-image-vsphere` after Packer builds the template; see
-// docs/infrastructure.md.
+// docs/deploy/golden-images.md#vmware-vsphere.
 //
 // A template cannot be reconfigured in place, so this converts it back to a VM, reconfigures it,
 // and marks it as a template again.

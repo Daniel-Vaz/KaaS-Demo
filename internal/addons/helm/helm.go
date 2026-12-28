@@ -7,6 +7,7 @@
 package helm
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -124,6 +125,16 @@ func (m *Manager) Install(ctx context.Context, c *domain.Cluster, a domain.Addon
 			return err
 		}
 	}
+	if entry.CRDsFrom != "" {
+		if err := m.borrowCRDs(ctx, c, entry.CRDsFrom, kcPath, emit); err != nil {
+			return fmt.Errorf("install the CRDs %q needs from %q: %w", a.Name, entry.CRDsFrom, err)
+		}
+	}
+	if entry.UpdateCRDs {
+		if err := m.updateCRDs(ctx, entry, a.Version, kcPath, emit); err != nil {
+			return fmt.Errorf("update the CRDs of %q: %w", a.Name, err)
+		}
+	}
 	args := helmArgs(a.Name, c.ID, entry, a.Version, kcPath, valuesPath)
 	args = append(args, setArgs(extras.Values)...)
 	if err := procstream.Run(ctx, "", os.Environ(), emit, m.cfg.Bin, args...); err != nil {
@@ -141,6 +152,69 @@ func (m *Manager) Install(ctx context.Context, c *domain.Cluster, a domain.Addon
 	return nil
 }
 
+// updateCRDs brings the CRDs in the chart's crds/ directory to the version about to be installed, which
+// Helm itself never does: it creates them on first install and skips them from then on. The new
+// controller then meets the old CRDs and quietly goes without whatever they lack - an Envoy Gateway
+// upgraded that way stops serving every TCPRoute and UDPRoute. It runs before a first install too,
+// because CRDs outlive an uninstall and an add-on that comes back would get the old ones.
+//
+// This is the command the charts' own upgrade notes prescribe. It is server-side because these CRDs do
+// not fit in the annotation a client-side apply keeps, and it forces conflicts because Helm is the
+// recorded owner of the ones it created. A tenant's own chart never gets here (it has no catalog
+// entry): it could bundle an old copy of CRDs that belong to a platform add-on.
+func (m *Manager) updateCRDs(ctx context.Context, entry catalog.Addon, version, kcPath string, emit func(string)) error {
+	crds, err := procstream.Capture(ctx, "", os.Environ(), emit, m.cfg.Bin,
+		append([]string{"show", "crds"}, chartArgs(entry, version)...)...)
+	if err != nil {
+		return err
+	}
+	if len(bytes.TrimSpace(crds)) == 0 {
+		return nil // this version of the chart brings none
+	}
+	applied, err := procstream.CaptureInput(ctx, "", os.Environ(), crds, emit, m.cfg.KubectlBin,
+		"apply", "--server-side", "--force-conflicts", "-f", "-", "-o", "name", "--kubeconfig", kcPath)
+	if err != nil {
+		return err
+	}
+	var names []string
+	for _, name := range strings.Fields(string(applied)) {
+		if crd, ok := strings.CutPrefix(name, "customresourcedefinition.apiextensions.k8s.io/"); ok {
+			names = append(names, crd)
+		}
+	}
+	emit(fmt.Sprintf("brought %d CRDs to version %s", len(names), version))
+	// Helm finds them all present now, so it no longer waits for them itself.
+	return m.awaitCRDsEstablished(ctx, names, kcPath, emit)
+}
+
+// borrowCRDs installs the CRDs of an add-on the cluster does not have, for another whose chart creates
+// objects of those kinds (catalog.Addon.CRDsFrom). Without them Helm rejects that chart outright - "no
+// matches for kind ServiceMonitor" - so a cluster created without the monitoring stack could not have
+// most of the other add-ons either, and retried them forever.
+//
+// Turning the objects off for such a cluster would be the alternative, and the wrong one: monitoring
+// can be added later, and nothing would ever go back to publish them.
+//
+// CRDs that are there already are left alone. They are the add-on's own, which keeps them current, or
+// were left by it, or borrowed before.
+func (m *Manager) borrowCRDs(ctx context.Context, c *domain.Cluster, from, kcPath string, emit func(string)) error {
+	entry, ok := m.cfg.Catalog.Addon(from)
+	if !ok {
+		return fmt.Errorf("helm: add-on %q not in catalog", from)
+	}
+	// silent: finding them missing is an answer, not an error to show.
+	if _, err := procstream.Capture(ctx, "", os.Environ(), func(string) {}, m.cfg.KubectlBin,
+		append([]string{"get", "crd", "-o", "name", "--kubeconfig", kcPath}, entry.EstablishCRDs...)...); err == nil {
+		return nil
+	}
+	version := entry.Version
+	if b, ok := m.cfg.Catalog.Bundle(c.Bundle); ok && b.Addons[from] != "" {
+		version = b.Addons[from]
+	}
+	emit(fmt.Sprintf("%s is not on this cluster - installing only its CRDs", from))
+	return m.updateCRDs(ctx, entry, version, kcPath, emit)
+}
+
 // awaitCRDsEstablished blocks until each named CRD (fully-qualified `plural.group`) reaches its
 // `Established` condition, then invalidates the on-disk API discovery cache. Both steps matter:
 // the wait defeats the race (a dependent add-on installs only once the kind is actually served),
@@ -149,15 +223,13 @@ func (m *Manager) Install(ctx context.Context, c *domain.Cluster, a domain.Addon
 // rendering against that stale cache (a ~long TTL) and fail to map the new kind. Clearing it forces
 // the next add-on to re-discover the live API. Idempotent and safe to re-run on reconcile retries.
 func (m *Manager) awaitCRDsEstablished(ctx context.Context, crds []string, kcPath string, emit func(string)) error {
+	args := []string{"wait", "--for=condition=Established", "--kubeconfig", kcPath, "--timeout=120s"}
 	for _, crd := range crds {
-		emit(fmt.Sprintf("waiting for CRD %q to be established", crd))
-		args := []string{
-			"wait", "--for=condition=Established", "crd/" + crd,
-			"--kubeconfig", kcPath, "--timeout=120s",
-		}
-		if err := procstream.Run(ctx, "", os.Environ(), emit, m.cfg.KubectlBin, args...); err != nil {
-			return fmt.Errorf("await CRD %q established: %w", crd, err)
-		}
+		args = append(args, "crd/"+crd)
+	}
+	emit(fmt.Sprintf("waiting for %d CRDs to be established", len(crds)))
+	if err := procstream.Run(ctx, "", os.Environ(), emit, m.cfg.KubectlBin, args...); err != nil {
+		return fmt.Errorf("await CRDs established: %w", err)
 	}
 	m.invalidateDiscoveryCache(emit)
 	return nil
@@ -263,14 +335,8 @@ func (m *Manager) Uninstall(ctx context.Context, c *domain.Cluster, a domain.Add
 // is not an alternative: Helm rejects it for a release made client-side, which is every release
 // created before the move to Helm 4.
 func helmArgs(name, clusterID string, entry catalog.Addon, version, kubeconfig, valuesFile string) []string {
-	args := []string{"upgrade", "--install", name, entry.Chart}
-	// An OCI chart reference (oci://…) is self-contained: the registry lives in the ref itself, so
-	// it takes no --repo (unlike a classic HTTP chart repo, which is passed inline via --repo).
-	if !strings.HasPrefix(entry.Chart, "oci://") {
-		args = append(args, "--repo", entry.Repo)
-	}
+	args := append([]string{"upgrade", "--install", name}, chartArgs(entry, version)...)
 	args = append(args,
-		"--version", version,
 		"--namespace", namespaceOf(entry, name),
 		"--create-namespace",
 		"--kubeconfig", kubeconfig,
@@ -290,6 +356,17 @@ func helmArgs(name, clusterID string, entry catalog.Addon, version, kubeconfig, 
 		args = append(args, "--set", k+"="+v)
 	}
 	return args
+}
+
+// chartArgs names a chart at a version, the way every helm command that takes one expects it.
+func chartArgs(entry catalog.Addon, version string) []string {
+	args := []string{entry.Chart}
+	// An OCI chart reference (oci://…) is self-contained: the registry lives in the ref itself, so
+	// it takes no --repo (unlike a classic HTTP chart repo, which is passed inline via --repo).
+	if !strings.HasPrefix(entry.Chart, "oci://") {
+		args = append(args, "--repo", entry.Repo)
+	}
+	return append(args, "--version", version)
 }
 
 // setArgs renders extra values as `--set` arguments, sorted for determinism. They are appended

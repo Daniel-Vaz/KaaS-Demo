@@ -2,8 +2,8 @@
 
 // Package pty runs a real interactive bash+kubectl PTY for a cluster and bridges it to a
 // shell.Conn. It is the worker-side engine behind the exec agent: it runs where the cluster's API
-// server is actually reachable - the host-networked worker (see docs/networking.md) - writing the
-// cluster's admin kubeconfig to a per-session temp dir and pointing kubectl at it via KUBECONFIG.
+// server is actually reachable - the host-networked worker (see docs/deploy/providers/libvirt.md) - writing
+// the cluster's admin kubeconfig to a per-session temp dir and pointing kubectl at it via KUBECONFIG.
 //
 // Isolation: the session shell is confined two ways, in depth. (1) It is meant to run in the
 // dedicated, unprivileged shell-agent sandbox (deploy/Containerfile.shell + the `shell` compose

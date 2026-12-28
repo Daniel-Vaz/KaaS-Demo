@@ -663,9 +663,9 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 // streamShell upgrades to a WebSocket and hands the browser an interactive cluster terminal. The
-// API can't reach the cluster API server itself (see docs/networking.md); it holds the browser end
-// and delegates to the selected shell backend - the in-process fake (synthesized kubectl) or the
-// worker proxy (a real bash+kubectl PTY on the host-networked worker). Once upgraded, problems are
+// API can't reach the cluster API server itself (see docs/deploy/providers/libvirt.md); it holds the
+// browser end and delegates to the selected shell backend - the in-process fake (synthesized kubectl) or
+// the worker proxy (a real bash+kubectl PTY on the host-networked worker). Once upgraded, problems are
 // reported as an "error" control frame, since the HTTP response has been taken over.
 func (s *Server) streamShell(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")

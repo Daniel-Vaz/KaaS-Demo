@@ -84,7 +84,8 @@ vSphere golden images are vCenter VM **templates** named `<os>-k8s-<version>`, b
 golden-image-vsphere`. The build needs a seed template imported from the Ubuntu **OVA** (not the `.img`
 - the OVA ships open-vm-tools), and the platform strips the OVA's inherited vApp config with
 `cmd/vsphere-prep` so the provider will clone it and cloud-init picks the right datasource. Full steps
-in [Golden images § vSphere](../golden-images.md#vmware-vsphere).
+in [Golden images § vSphere](../golden-images.md#vmware-vsphere). Keep a template while any node cloned
+from it exists - see [Rebuilding or removing an image](../golden-images.md#rebuilding-or-removing-an-image).
 
 ## Optional: NetBox
 

@@ -39,8 +39,9 @@ func vaultWiringReady(c *domain.Cluster) bool {
 
 // reconcileVaultWiring provisions a cluster's Vault path + policies + External-Secrets auth role and
 // applies its ClusterSecretStore, once external-secrets is installed. Idempotent, so the VaultWired
-// marker only skips the (not-free) provisioning once done; nothing clears it - the path lives in
-// Vault, which no cluster operation touches. It is dropped on delete by releaseVault.
+// marker only skips the (not-free) provisioning once done. Adding external-secrets back to a cluster
+// clears it (domain.Cluster.RewireAddon), since the ClusterSecretStore may have gone with the old one;
+// it is dropped on delete by releaseVault.
 func (r *Reconciler) reconcileVaultWiring(ctx context.Context, c *domain.Cluster) error {
 	if r.Vault == nil || c.VaultWired || !vaultWiringReady(c) {
 		return nil

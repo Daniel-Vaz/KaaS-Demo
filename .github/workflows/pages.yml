@@ -1,5 +1,5 @@
 # Publishes the browser demo to GitHub Pages: the portal, plus the whole control plane compiled to
-# WebAssembly, as a static site with no backend behind it (see docs/demo.md and cmd/demo-wasm).
+# WebAssembly, as a static site with no backend behind it (see docs/deploy/browser-demo.md and cmd/demo-wasm).
 #
 # Two things are deliberate:
 #

@@ -12,9 +12,11 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"syscall"
 
 	"github.com/Daniel-Vaz/KaaS-demo/internal/api"
 	"github.com/Daniel-Vaz/KaaS-demo/internal/app"
+	"github.com/Daniel-Vaz/KaaS-demo/internal/httpserve"
 	"github.com/Daniel-Vaz/KaaS-demo/internal/version"
 )
 
@@ -31,7 +33,7 @@ func main() {
 	}
 	defer a.Close()
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	// Reconciler runs in-process alongside the API for the demo. In production (and in
@@ -52,13 +54,8 @@ func main() {
 	}
 	srv := &http.Server{Addr: addr, Handler: api.NewServer(a, log).Routes()}
 
-	go func() {
-		<-ctx.Done()
-		_ = srv.Shutdown(context.Background())
-	}()
-
 	log.Info("api listening", "addr", addr)
-	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err := httpserve.Run(ctx, srv); err != nil {
 		log.Error("server", "err", err)
 		os.Exit(1)
 	}

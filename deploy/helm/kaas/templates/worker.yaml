@@ -37,9 +37,8 @@ spec:
     matchLabels:
       {{- include "kaas.selectorLabels" (dict "ctx" . "component" "worker") | nindent 6 }}
   strategy:
-    # A reconcile phase can run for minutes (a `helm --wait` install, a multi-GB image upload).
-    # Recreate-style churn would SIGKILL those mid-flight, so roll one pod at a time and let River
-    # retry whatever was in flight on a surviving replica.
+    # A reconcile phase can run for minutes (a `helm --wait` install, a multi-GB image upload). Roll one
+    # pod at a time, so a surviving replica picks up whatever the stopping one hands back.
     type: RollingUpdate
     rollingUpdate:
       maxUnavailable: 1
@@ -61,7 +60,8 @@ spec:
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       {{- end }}
-      # A phase in flight deserves a chance to finish (or at least to fail cleanly) before SIGKILL.
+      # A stopping worker finishes the phases in flight or hands them back to the queue, within 110s
+      # (stopLimit in internal/reconcile/river.go). Killed before that, it leaves their clusters locked.
       terminationGracePeriodSeconds: 120
       containers:
         - name: worker

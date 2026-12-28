@@ -1,5 +1,5 @@
 // Package events is the provisioning timeline: an append-only stream per cluster that
-// the reconciler writes and the API tails over SSE (see docs/architecture.md).
+// the reconciler writes and the API tails over SSE (see docs/concepts/architecture.md).
 //
 // Broker fans events out to local SSE subscribers. In fake mode (or the worker's
 // KAAS_SEED_DEMO dev path) the reconciler and the subscriber share one process, so a plain
@@ -46,6 +46,7 @@ type Broker struct {
 
 	pool *pgxpool.Pool // set in Postgres mode; persists + relays instead of using history
 	log  *slog.Logger
+	stop func() // set in Postgres mode; ends listenLoop and waits for it
 }
 
 func NewBroker() *Broker {
@@ -58,15 +59,29 @@ func NewBroker() *Broker {
 // NewPostgresBroker persists events to Postgres and relays them via LISTEN/NOTIFY, so
 // callers in another process (the real-mode worker emitting; the API subscribing) share one
 // event stream. It starts a background goroutine that holds a dedicated connection and
-// reconnects on failure; that goroutine runs for the life of ctx.
+// reconnects on failure; that goroutine runs until ctx ends or the broker is closed.
 func NewPostgresBroker(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) *Broker {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
 	b := &Broker{
 		subs: map[string]map[chan Event]struct{}{},
 		pool: pool,
 		log:  log,
+		stop: func() { cancel(); <-done },
 	}
-	go b.listenLoop(ctx)
+	go func() {
+		defer close(done)
+		b.listenLoop(ctx)
+	}()
 	return b
+}
+
+// Close stops relaying events and gives the listening connection back. It has to come before the pool
+// is closed: closing a pool waits for every connection that is out, and this one never returns by itself.
+func (b *Broker) Close() {
+	if b.stop != nil {
+		b.stop()
+	}
 }
 
 func (b *Broker) Emit(e Event) {

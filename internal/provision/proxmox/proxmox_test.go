@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -240,5 +241,69 @@ func TestListManagedSeesOnlyItsOwnWorkspaces(t *testing.T) {
 	}
 	if !slices.Equal(managed, []string{"px-cluster"}) {
 		t.Fatalf("ListManaged = %v, want only [px-cluster]", managed)
+	}
+}
+
+// A template re-baked under the same name is a different template to the backend, and cloning from a
+// different template means a new VM. The module has to ignore that for VMs that exist, and to record
+// what each was cloned from so a rolling upgrade can still ask for the rebuild. The plan check guards
+// resources by name, so those have to be the module's own.
+func TestModuleNeverRebuildsAVMForItsTemplate(t *testing.T) {
+	p, err := New(testConfig(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile("../../../infra/proxmox/main.tf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	module := string(b)
+	for _, r := range append(p.run.Machines, append(p.run.DataDisks, "terraform_data.node_image")...) {
+		typ, name, _ := strings.Cut(r, ".")
+		if !strings.Contains(module, `resource "`+typ+`" "`+name+`"`) {
+			t.Errorf("infra/proxmox declares no %s", r)
+		}
+	}
+	_, vm, _ := strings.Cut(module, `resource "proxmox_virtual_environment_vm" "node"`)
+	vm, _, _ = strings.Cut(vm, "\n}\n")
+	if _, ignored, _ := strings.Cut(vm, "ignore_changes = ["); !regexp.MustCompile(`(?m)^\s*clone\b|^clone\b`).MatchString(strings.Split(ignored, "]")[0]) {
+		t.Error("the node's clone source is not in ignore_changes: re-baking a template would rebuild every VM made from it")
+	}
+}
+
+// A repair rebuilds a VM that is on the right template already, which is exactly what a converge has no
+// reason to do - and a rebuild that quietly did nothing would count as a repair that was tried.
+func TestReplaceNodeRebuildsAVMOnTheRightTemplate(t *testing.T) {
+	cfg := testConfig(t)
+	calls := filepath.Join(t.TempDir(), "calls")
+	cfg.Bin = filepath.Join(t.TempDir(), "tofu")
+	script := "#!/bin/sh\necho \"$@\" >> " + calls + "\ncase \"$1\" in show) echo '{}' ;; output) echo '{\"nodes\":{\"value\":{}}}' ;; esac\n"
+	if err := os.WriteFile(cfg.Bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := p.run.EnsureWorkspace("c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := `{"version":4,"resources":[{"mode":"managed","type":"terraform_data","name":"node_image","instances":[
+		{"index_key":"w-0","attributes":{"input":{"type":"string","value":"tpl"}}}]}]}`
+	if err := os.WriteFile(filepath.Join(ws, "terraform.tfstate"), []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	net := provision.NetworkSpec{Name: "net"}
+	specs := []provision.NodeSpec{{VMName: "cp-0", Image: "tpl", InService: true}, {VMName: "w-0", Image: "tpl", Rebuild: true}}
+	if err := p.ReplaceNode(t.Context(), "c1", net, specs, "w-0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.EnsureNodes(t.Context(), "c1", net, specs); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(calls)
+	if got := regexp.MustCompile(`-replace=\S+`).FindAllString(string(b), -1); !slices.Equal(got, []string{`-replace=proxmox_virtual_environment_vm.node["w-0"]`}) {
+		t.Errorf("replaced %q; want w-0 once, by the repair, and nothing by the converge after it:\n%s", got, b)
 	}
 }

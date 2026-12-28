@@ -3,7 +3,7 @@
 #   make up          # == podman compose -f compose.yaml -f compose.real.yaml up -d --build
 #
 # It adds the host-networked `worker` - the ONLY container that touches libvirt (see
-# docs/networking.md) - and hands reconciliation to it (the API's in-process reconciler is
+# docs/deploy/providers/libvirt.md) - and hands reconciliation to it (the API's in-process reconciler is
 # disabled so it doesn't also run with fake providers). The worker reaches Postgres over the
 # published host port; the API keeps talking to it over the compose network.
 #
@@ -66,9 +66,12 @@ services:
     network_mode: host
     # The one whose absence is silent: the API keeps serving and the portal keeps rendering, while
     # nothing converges behind it (see the note at the top of compose.yaml). Restarting is safe by
-    # construction - every reconcile step is idempotent and River redelivers whatever job was in
-    # flight, which is the same contract that makes a crashed worker recoverable at all.
+    # construction - every reconcile step is idempotent, and a stopping worker finishes the steps in
+    # flight or puts them back on the queue. That takes up to 110s (stopLimit in
+    # internal/reconcile/river.go), so the default 10s would kill it halfway and leave those clusters
+    # untouched until River gives the worker up for dead.
     restart: unless-stopped
+    stop_grace_period: 2m
     environment:
       - DATABASE_URL=postgres://kaas:kaas@localhost:5432/kaas?sslmode=disable
       - KAAS_MIGRATIONS_DIR=/migrations
@@ -226,8 +229,9 @@ services:
       # the default and changes nothing). Set it and the worker stops assuming the VMs are on this
       # box: OpenTofu dials libvirtd over qemu+ssh, Ansible hops through the host with a
       # ProxyCommand, and every kubectl/helm call is routed through an SSH SOCKS tunnel the worker
-      # opens here and binds on the host loopback (see internal/kvmhost + docs/networking.md).
-      # The key below is the PLATFORM's key to the hypervisor - not the cluster-VM key above.
+      # opens here and binds on the host loopback (see internal/kvmhost +
+      # docs/deploy/providers/libvirt.md#remote-kvm-hosts). The key below is the PLATFORM's key to the
+      # hypervisor - not the cluster-VM key above.
       - KAAS_KVM_HOST=${KAAS_KVM_HOST:-}
       - KAAS_KVM_SSH_USER=${KAAS_KVM_SSH_USER:-root}
       - KAAS_KVM_SSH_PORT=${KAAS_KVM_SSH_PORT:-22}
@@ -239,8 +243,9 @@ services:
       # Sized for the SLOWEST step a reconcile phase can take. Locally that's a `helm --wait`
       # install (~5m); with a remote KVM host it can instead be EnsureNodes uploading the cluster's
       # base image over the KAAS_KVM_HOST tunnel, which is minutes-to-an-hour on a slow link. Too
-      # short and the job is SIGKILLed and retried before the upload ever finishes - forever. Bump
-      # this in .env if your link to the hypervisor is slow (see docs/networking.md#remote-kvm-hosts).
+      # short and the step is cut off and retried before the upload ever finishes - forever. Bump
+      # this in .env if your link to the hypervisor is slow (see
+      # docs/deploy/providers/libvirt.md#remote-kvm-hosts).
       - KAAS_RECONCILE_JOB_TIMEOUT=${KAAS_RECONCILE_JOB_TIMEOUT:-15m}
       # Automatic etcd maintenance. Worker-only: the API neither runs the reconcile loop nor invokes
       # ansible, so nothing here belongs in its environment. All of it is defaulted and none of it
@@ -270,8 +275,8 @@ services:
       # Automatic cluster and node repair. Worker-only, on by default. Detects a NotReady/down/never-joined
       # node and escalates through power-on → rejoin → restart-kubelet → rebuild → restore. The guards
       # (blast-radius caps, quorum, unobservable-cluster, give-up counter) are the load-bearing part -
-      # see docs/architecture.md. On vSphere/Proxmox the power-on rung is unavailable (no power-state
-      # API) and a node with extra disks is refused for replacement (disks are inline VM blocks).
+      # see docs/concepts/keeping-clusters-healthy.md. On vSphere/Proxmox the power-on rung is unavailable
+      # (no power-state API). Rebuilding a node keeps its extra disks on every provider.
       - KAAS_REPAIR=${KAAS_REPAIR:-1}
       - KAAS_REPAIR_REPLACE=${KAAS_REPAIR_REPLACE:-1}
       - KAAS_REPAIR_RESTORE=${KAAS_REPAIR_RESTORE:-1}
@@ -317,7 +322,7 @@ services:
   # The cluster shell/kubectl exec sandbox - the isolated, unprivileged environment a user's Terminal
   # session (and the Workloads/Monitoring/Security kubectl calls) actually runs in. It is
   # host-networked, like the worker, ONLY because that is the sole route to the cluster API servers
-  # (docs/networking.md) - but it is stripped of everything that makes the worker dangerous:
+  # (docs/deploy/providers/libvirt.md) - but it is stripped of everything that makes the worker dangerous:
   #
   #   * image carries only bash + kubectl (deploy/Containerfile.shell) - no OpenTofu/Ansible/Helm,
   #     no libvirt client;
@@ -380,8 +385,8 @@ services:
 
   # The node-ssh sandbox - the isolated environment a user's per-node SSH session (Nodes tab → SSH)
   # runs in. Host-networked like the shell sandbox, because reaching cluster VMs on virbr0 is the same
-  # networking problem (docs/networking.md). Its containment story, though, is the INVERSE of the shell
-  # sandbox's, and the difference is the whole point of it being a separate container:
+  # networking problem (docs/deploy/providers/libvirt.md). Its containment story, though, is the INVERSE of
+  # the shell sandbox's, and the difference is the whole point of it being a separate container:
   #
   #   * it MUST hold the platform's VM SSH key (/keys/id) - you cannot ssh to a node without it - and,
   #     for a remote hypervisor, the bastion key too (/keys/kvm). So "no secrets here" is not on offer.

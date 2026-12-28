@@ -1,4 +1,4 @@
-# Directory authentication (KAAS_AUTH=ldap). See docs/running.md and internal/authn/ldap.
+# Directory authentication (KAAS_AUTH=ldap). See docs/deploy/integrations/directory-auth.md and internal/authn/ldap.
 #
 # This file is MOUNTED into the api container at /etc/kaas/ldap.yaml (compose mounts this example by
 # default, so `make up` works whether or not you use directory auth - KAAS_AUTH=local ignores it

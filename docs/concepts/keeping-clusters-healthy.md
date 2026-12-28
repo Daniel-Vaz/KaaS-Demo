@@ -48,7 +48,8 @@ when not to.** The refusal conditions are the load-bearing part:
 - **A cluster you cannot see is not a cluster that is broken.** If the API server is unreachable or the
   health snapshot is stale, every node reads NotReady, and the honest conclusion is "I can't see", not
   "rebuild everything" - so the platform stands down. The one exception is a VM the *hypervisor* itself
-  reports as off, which is corroboration from below.
+  reports as off, which is corroboration from below. Nor is it a cluster that has recovered: a fault
+  that was found stays open until the node can be seen again.
 - **Blast-radius caps**, per cluster and per fleet: past a threshold of unhealthy nodes (or unhealthy
   clusters), this is one shared cause wearing many masks, and repair stops rather than amplifying it.
 - **Quorum outranks the emergency**: never replace a control plane while another etcd member is
@@ -57,8 +58,9 @@ when not to.** The refusal conditions are the load-bearing part:
   `auto-repair` health check turns unhealthy - a human is needed. A repair loop is worse than the
   fault.
 
-Rebuilding a node re-creates its VM and root disk from the same golden image while **preserving its
-extra data disks** (and their Longhorn replicas) on every provider.
+Rebuilding a node re-creates its VM and root disk from the same golden image - or from the cluster's
+current one if that image is gone - while **preserving its extra data disks** (and their Longhorn
+replicas) on every provider.
 
 ## Periodic control-plane backups
 

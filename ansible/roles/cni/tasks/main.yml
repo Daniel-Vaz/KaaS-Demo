@@ -3,7 +3,7 @@
 # admin.conf: this runs right after `kubeadm init`, early enough that admin.conf's
 # kubeadm:cluster-admins ClusterRoleBinding can still be propagating through the RBAC authorizer's
 # cache, transiently Forbidding writes. super-admin.conf bypasses RBAC (system:masters) so it isn't
-# subject to that race - see docs/configuration-management.md.
+# subject to that race.
 # Idempotent - but `helm upgrade --install` alone is NOT enough to get there: it is idempotent
 # only across *completed* attempts. A run killed mid-install (its own --timeout, or River's job
 # timeout) leaves the release in `pending-install`, and every later attempt then fails forever with

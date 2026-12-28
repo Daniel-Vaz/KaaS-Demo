@@ -203,9 +203,7 @@ resource "vsphere_virtual_machine" "node" {
     }
   }
 
-  # clone{} is ForceNew: pointing a node at a different template (a rolling OS upgrade) replaces
-  # that one VM outright. No replace_triggered_by lifecycle hack is needed here, unlike the libvirt
-  # module - the provider does the right thing natively.
+  # Read once, when the VM is created, and ignored from then on - see the lifecycle block below.
   clone {
     template_uuid = data.vsphere_virtual_machine.template[each.value.image].id
   }
@@ -226,4 +224,24 @@ resource "vsphere_virtual_machine" "node" {
   wait_for_guest_net_timeout  = var.ip_mode == "dhcp" ? 10 : 0
   wait_for_guest_net_routable = var.ip_mode == "dhcp"
   wait_for_guest_ip_timeout   = var.ip_mode == "dhcp" ? 0 : 10
+
+  lifecycle {
+    # clone{} is ForceNew, and the template is identified by its UUID - which a template re-baked under
+    # the same name does not keep. Without this, rebuilding a golden image would make the next edit of
+    # every cluster cloned from it destroy and rebuild all of that cluster's VMs at once. What a VM was
+    # cloned from only matters at the moment it is created. Rolling a node onto another image is asked
+    # for by name instead: the provisioner passes -replace for that one VM, and a replaced VM is created
+    # from this configuration as it stands (ignore_changes suppresses updates, never creation).
+    ignore_changes = [clone]
+  }
+}
+
+# The golden image each VM was cloned from, by name. With the clone source ignored above this is the
+# only record of it, and what the provisioner compares when it is asked to rebuild a node: a VM that
+# already names the wanted image is not built a second time (tofurunner.RebuildAddrs). It follows the
+# VMs, so a rebuild that was cut short still counts as outstanding.
+resource "terraform_data" "node_image" {
+  for_each   = local.nodes
+  input      = each.value.image
+  depends_on = [vsphere_virtual_machine.node]
 }

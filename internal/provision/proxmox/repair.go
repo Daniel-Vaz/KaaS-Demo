@@ -2,7 +2,8 @@ package proxmox
 
 import (
 	"context"
-	"fmt"
+
+	"github.com/Daniel-Vaz/KaaS-demo/internal/provision"
 )
 
 // ReplaceNode implements provision.NodeReplacer for Proxmox VE: rebuild ONE node's VM from scratch,
@@ -20,14 +21,8 @@ import (
 // SHORTCUT: the disk-owner pattern uses bpg's path_in_datastore attach, which is marked experimental
 // upstream, and this backend is still awaiting real-hardware validation - so the disk-preserving
 // rebuild here is validated by `tofu validate` and the fake, not yet against a live Proxmox cluster.
-func (p *Provisioner) ReplaceNode(ctx context.Context, clusterID, vmName string) error {
-	ws, err := p.run.EnsureWorkspace(clusterID)
-	if err != nil {
-		return fmt.Errorf("proxmox: %w", err)
-	}
-	// for_each is keyed on the node name (infra/proxmox/main.tf), so the address survives scaling.
-	addr := fmt.Sprintf("proxmox_virtual_environment_vm.node[%q]", vmName)
-	_, err = p.run.ApplyReplacing(ctx, ws, clusterID, []string{addr})
+func (p *Provisioner) ReplaceNode(ctx context.Context, clusterID string, netSpec provision.NetworkSpec, specs []provision.NodeSpec, vmName string) error {
+	_, err := p.converge(ctx, clusterID, netSpec, specs, vmName)
 	return err
 }
 

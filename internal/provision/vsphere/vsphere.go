@@ -86,6 +86,8 @@ func New(cfg Config) (*Provisioner, error) {
 		Bin:       cfg.Bin,
 		ModuleDir: cfg.ModuleDir,
 		WorkDir:   cfg.WorkDir,
+		Machines:  []string{"vsphere_virtual_machine.node"},
+		DataDisks: []string{"vsphere_virtual_disk.extra"},
 		// Credentials reach the provider through the environment, so they never land in the
 		// workspace's terraform.tfvars.json (which outlives the process, on disk).
 		ExtraEnv: []string{
@@ -141,6 +143,12 @@ type tfvDisk struct {
 }
 
 func (p *Provisioner) EnsureNodes(ctx context.Context, clusterID string, netSpec provision.NetworkSpec, specs []provision.NodeSpec) ([]provision.ProvisionedNode, error) {
+	return p.converge(ctx, clusterID, netSpec, specs, "")
+}
+
+// converge applies the module for specs. broken names a node to rebuild even though nothing about it
+// changed (ReplaceNode); it is "" for an ordinary converge.
+func (p *Provisioner) converge(ctx context.Context, clusterID string, netSpec provision.NetworkSpec, specs []provision.NodeSpec, broken string) ([]provision.ProvisionedNode, error) {
 	mode := netSpec.Mode
 	if mode == "" {
 		mode = "dhcp"
@@ -196,7 +204,12 @@ func (p *Provisioner) EnsureNodes(ctx context.Context, clusterID string, netSpec
 	if err := p.run.WriteVars(ws, v); err != nil {
 		return nil, fmt.Errorf("vsphere: write vars: %w", err)
 	}
-	return p.run.Apply(ctx, ws, clusterID)
+	// The module ignores a new clone source on a VM that exists, so a rebuild has to be asked for.
+	rebuild, err := p.run.RebuildAddrs(ws, specs, broken)
+	if err != nil {
+		return nil, fmt.Errorf("vsphere: %w", err)
+	}
+	return p.run.Apply(ctx, ws, clusterID, specs, rebuild...)
 }
 
 func (p *Provisioner) DestroyCluster(ctx context.Context, clusterID string) error {
@@ -231,7 +244,7 @@ func (p *Provisioner) ImageAvailable(name string) error {
 	tmplPath := path.Join(p.cfg.ParentFolder, name)
 	if _, err := finder.VirtualMachine(ctx, tmplPath); err != nil {
 		return fmt.Errorf("vsphere: golden image (VM template) %q not found under %s in %s - build it first "+
-			"(make golden-image-vsphere OS_NAME=... K8S_VERSION=...); see docs/infrastructure.md: %w",
+			"(make golden-image-vsphere OS_NAME=... K8S_VERSION=...); see docs/deploy/golden-images.md: %w",
 			name, p.cfg.ParentFolder, p.cfg.Datacenter, err)
 	}
 	return nil

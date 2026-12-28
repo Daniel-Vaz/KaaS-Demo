@@ -7,8 +7,8 @@
 # fires once per batch, not once for the whole play. So a run_once task in that play actually runs on
 # EVERY control plane, not just the first - and every use of super-admin.conf here would then hit a
 # node that doesn't have it: only the node that ran the ORIGINAL `kubeadm init` ever gets
-# super-admin.conf, never a node that joined via `kubeadm join --control-plane` (see
-# docs/configuration-management.md). Structural host-scoping (a real, separate play targeting
+# super-admin.conf, never a node that joined via `kubeadm join --control-plane`.
+# Structural host-scoping (a real, separate play targeting
 # control_plane[0] specifically) makes that failure mode impossible instead of relying on `run_once`
 # to merely reduce its frequency.
 #
@@ -20,7 +20,7 @@
   # Uses super-admin.conf, not admin.conf: this role runs right after add-ons install, early enough
   # in a fresh cluster's life that admin.conf's kubeadm:cluster-admins ClusterRoleBinding can still be
   # propagating through the RBAC authorizer's cache, transiently Forbidding this read. super-admin.conf
-  # bypasses RBAC (system:masters) so it isn't subject to that race - see docs/configuration-management.md.
+  # bypasses RBAC (system:masters) so it isn't subject to that race.
   # argv (not a plain command string): ansible's command module shlex-splits a plain string on the
   # control node, which silently eats the backslash in `config\.conf` before kubectl ever sees it -
   # turning the escaped literal-dot key into an unescaped (and non-existent) nested path, so the

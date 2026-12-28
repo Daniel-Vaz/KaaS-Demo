@@ -145,7 +145,7 @@ machine's libvirt over SSH - see [libvirt § remote hosts](providers/libvirt.md#
 | `KAAS_KVM_SSH_KEY_FILE` | required when remote | The platform's key to the KVM host (not the cluster-VM key) |
 | `KAAS_KVM_KNOWN_HOSTS_FILE` | unset | `known_hosts` to verify against; unset disables host-key checking (dev shortcut) |
 | `KAAS_KVM_SOCKS_ADDR` | `127.0.0.1:1080` | Where the worker binds the SOCKS tunnel (shared by the shell sandbox) |
-| `KAAS_RECONCILE_JOB_TIMEOUT` | `15m` | Per-reconcile-phase kill budget - **almost always raise it** for a remote host (image staging) |
+| `KAAS_RECONCILE_JOB_TIMEOUT` | `15m` | Time limit for one reconcile step - **almost always raise it** for a remote host (image staging). Also how long a crashed worker holds on to its clusters, plus 5 minutes |
 
 ### vSphere
 

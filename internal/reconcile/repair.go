@@ -55,9 +55,9 @@ func (r *Reconciler) reconcileRepair(ctx context.Context, c *domain.Cluster) err
 
 	rs := c.RepairState()
 	faults, observable := domain.ObserveFaults(c, obs, r.RepairPolicy)
-	domain.MergeFaults(rs, c, faults, r.RepairPolicy, now)
+	domain.MergeFaults(rs, c, obs, faults, observable, r.RepairPolicy)
 	rs.ObservedAt = now
-	r.emitFaultChanges(c, rs)
+	r.emitFaultChanges(c, rs, faults)
 
 	plan, reason := r.RepairPolicy.Plan(c, obs, faults, observable)
 	if !plan.Act() {
@@ -79,15 +79,15 @@ func (r *Reconciler) reconcileRepair(ctx context.Context, c *domain.Cluster) err
 // emitFaultChanges puts fault transitions on the cluster's timeline - appearing, clearing, and being
 // given up on - and nothing else. A steady-state fault is not re-announced every observation
 // interval: the timeline is for changes, and a feed that repeats itself is one nobody reads.
-func (r *Reconciler) emitFaultChanges(c *domain.Cluster, rs *domain.ClusterRepair) {
+func (r *Reconciler) emitFaultChanges(c *domain.Cluster, rs *domain.ClusterRepair, faults map[string]domain.NodeFault) {
 	for vm, st := range rs.Nodes {
 		switch {
 		case st.Suspended && st.Note != "":
-			// Suspension is announced once, when RecordAttempt sets it; the note is cleared below so
+			// Suspension is announced once, when MergeFaults sets it; the note is cleared below so
 			// a still-suspended node does not re-announce on every pass.
 			r.emit(c.ID, "error", "reconciler", "auto-repair: "+st.Note)
 			st.Note = ""
-		case st.Fault != "" && st.Attempts == 0 && st.UnhealthySince != nil && st.UnhealthySince.Equal(rs.ObservedAt):
+		case faults[vm] != "" && st.UnhealthySince != nil && st.UnhealthySince.Equal(rs.ObservedAt):
 			r.emit(c.ID, "warn", "reconciler", fmt.Sprintf("node %s is %s", vm, st.Fault))
 		case st.Fault == "" && st.RepairedAt != nil && st.RepairedAt.Equal(rs.ObservedAt) && st.Attempts > 0:
 			r.emit(c.ID, "info", "reconciler", fmt.Sprintf("node %s recovered after %d repair attempt(s)", vm, st.Attempts))
@@ -202,14 +202,7 @@ func (r *Reconciler) runRepairAction(ctx context.Context, c *domain.Cluster, rs 
 // through the same replaceNode. That is what keeps automatic repair from inventing a second, less
 // well-tested way to destroy and rebuild a node.
 func (r *Reconciler) repairByReplacement(ctx context.Context, c *domain.Cluster, node domain.Node) error {
-	image := node.Image
-	if image == "" {
-		// A node row predating per-node image tracking. Fall back to the cluster's current bundle
-		// image rather than replacing onto "" - which the provisioner would read as the module's
-		// default base image and could silently change the node's OS during what is meant to be a
-		// like-for-like rebuild.
-		image = r.currentImage(c)
-	}
+	image := r.repairImage(c, node)
 	r.emit(c.ID, "warn", "reconciler", fmt.Sprintf("auto-repair: rebuilding %s (its root disk is replaced; extra disks are kept)", node.VMName))
 	return r.replaceNode(ctx, c, node, image, true)
 }
@@ -223,10 +216,7 @@ func (r *Reconciler) repairByRestore(ctx context.Context, c *domain.Cluster, nod
 		// than a repair.
 		return fmt.Errorf("refusing to restore a snapshot onto an HA cluster - %s should be replaced instead", node.VMName)
 	}
-	image := node.Image
-	if image == "" {
-		image = r.currentImage(c)
-	}
+	image := r.repairImage(c, node)
 	// Rebuild the VM first, then put the state back on it. The node reclaims its IP via its pinned
 	// MAC, which is what makes the snapshot's certs and etcd member identity still valid.
 	//
@@ -239,8 +229,27 @@ func (r *Reconciler) repairByRestore(ctx context.Context, c *domain.Cluster, nod
 	return r.restoreSnapshot(ctx, c, nodeByName(c.Nodes, node.VMName))
 }
 
-// currentImage is the golden image this cluster's bundle currently pins, used only as a fallback for
-// a node row that predates per-node image tracking.
+// repairImage is what a broken node is rebuilt from: the image it was cloned from, for a like-for-like
+// rebuild, or the one the cluster's bundle pins now.
+//
+// The second is for a node whose own image is unknown (a row predating per-node image tracking) or
+// gone, which is ordinary for a node that has been through an in-place Kubernetes upgrade: nothing new
+// is cloned from the old image any more, so someone deletes it. The current one carries the same OS -
+// a cluster that is Ready has every node on its bundle's OS - and the Kubernetes version the node has
+// to come back on. It is never left at "", which the provisioner would read as the module's default
+// base image and could silently change the node's OS.
+func (r *Reconciler) repairImage(c *domain.Cluster, node domain.Node) string {
+	current := r.currentImage(c)
+	if node.Image == "" {
+		return current
+	}
+	if checker, ok := provision.AsImageChecker(r.prov(c)); ok && checker.ImageAvailable(node.Image) != nil && checker.ImageAvailable(current) == nil {
+		return current
+	}
+	return node.Image // possibly missing too: replaceNode's preflight says so before anything is drained
+}
+
+// currentImage is the golden image this cluster's bundle currently pins: what a new node is cloned from.
 func (r *Reconciler) currentImage(c *domain.Cluster) string {
 	return catalog.GoldenImageNameFor(c.InfraProvider(), c.OSImage, c.K8sVersion)
 }

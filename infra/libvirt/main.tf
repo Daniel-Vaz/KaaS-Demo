@@ -1,6 +1,6 @@
 # One base volume per cluster (from the golden/base image), cloned copy-on-write into a
 # per-node volume. cloud-init injects the SSH key + hostname so Ansible can reach each node.
-# See docs/networking.md for how the worker reaches these VMs on the libvirt default net.
+# See docs/deploy/providers/libvirt.md for how the worker reaches these VMs on the libvirt default net.
 #
 # Written against the dmacvicar/libvirt 0.9 schema, where HCL maps ~1:1 onto libvirt's own XML
 # (see docs/resources/*.md upstream, and infra/libvirt/versions.tf for why the 0.8 schema is gone).

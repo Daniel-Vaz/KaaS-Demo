@@ -1,5 +1,5 @@
 // Advisory locks: the cross-process critical sections that let every component run with more
-// than one replica (see docs/architecture.md#horizontal-scaling).
+// than one replica (see docs/concepts/architecture.md#horizontal-scaling).
 //
 // Two shapes, both keyed by a name hashed to a 64-bit key:
 //

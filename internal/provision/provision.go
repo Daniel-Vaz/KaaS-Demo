@@ -52,7 +52,15 @@ type NodeSpec struct {
 	CPUs   int
 	MemMB  int
 	DiskGB int
-	Image  string // golden image
+	// Image is the golden image the VM is cloned from. For a node that already exists it is the image it
+	// WAS cloned from, which an in-place Kubernetes upgrade leaves behind the cluster's current one.
+	Image string
+	// InService marks a VM the cluster is already running on. It must come out of EnsureNodes as the
+	// same machine, root disk included, whatever has happened to the golden images since.
+	InService bool
+	// Rebuild asks for an existing VM to be destroyed and re-created from Image. Never set together with
+	// InService. A VM already re-created from Image by an earlier attempt satisfies it.
+	Rebuild bool
 	// IP is the address the node MUST come up on, pre-allocated by the platform (vsphere static
 	// mode; see internal/netpool.AllocateStatic). Empty means the network's DHCP assigns it.
 	IP string
@@ -185,9 +193,9 @@ type NodePowerer interface {
 //
 // It exists because EnsureNodes cannot express this. EnsureNodes is CONVERGE - it creates what is
 // missing and returns the full set - so a VM that exists but is broken is, to it, already correct.
-// The rolling OS upgrade sidesteps the problem by changing the node's image, which the providers
-// treat as ForceNew and replace on their own; a repair rebuilds a node onto the SAME image it is
-// already running, so nothing about the desired state has changed and nothing would happen.
+// The rolling OS upgrade does go through it, because a node's image changes and NodeSpec.Rebuild says
+// so; a repair rebuilds a node onto the SAME image it is already running, so nothing about the desired
+// state has changed and nothing would happen.
 //
 // Implementations must replace the node's ROOT VOLUME as well as its VM. Replacing the VM alone
 // re-attaches the same copy-on-write root disk, which repairs precisely nothing if the fault is a
@@ -198,10 +206,12 @@ type NodePowerer interface {
 // volume on the per-cluster Proxmox disk-owner VM - so replacing the VM alone preserves them, and no
 // backend needs to refuse a disk-bearing node any more.
 type NodeReplacer interface {
-	// ReplaceNode destroys and re-creates one node's VM and root volume. The caller has already
-	// removed the node from the cluster, and rejoins it afterwards. It preserves the node's extra
-	// disks, which live outside the VM resource.
-	ReplaceNode(ctx context.Context, clusterID, vmName string) error
+	// ReplaceNode converges the cluster onto specs like EnsureNodes does, and destroys and re-creates
+	// vmName's VM and root volume on the way whether or not anything about them changed. It takes the
+	// specs because a node is not always rebuilt from the image it had: that one may be gone. The caller
+	// has already removed the node from the cluster, and rejoins it afterwards. It preserves the node's
+	// extra disks, which live outside the VM resource.
+	ReplaceNode(ctx context.Context, clusterID string, net NetworkSpec, specs []NodeSpec, vmName string) error
 }
 
 // Fake assigns deterministic pretend IPs from each cluster's own network CIDR (mirroring the real
@@ -328,7 +338,7 @@ func (f *Fake) PowerOnNode(_ context.Context, _, _ string) error { return nil }
 // Dropping the entry and letting EnsureNodes re-create it would be the obvious implementation and
 // would be WRONG: the fake allocates addresses by insertion order (10 + len(byName)), so a
 // re-created node would take the offset of whichever node was added last and collide with it.
-func (f *Fake) ReplaceNode(_ context.Context, clusterID, vmName string) error {
+func (f *Fake) ReplaceNode(_ context.Context, clusterID string, _ NetworkSpec, _ []NodeSpec, vmName string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if _, ok := f.nodes[clusterID][vmName]; !ok {

@@ -1,6 +1,6 @@
 # Build the worker/reconciler. Unlike the API (pure Go → distroless), the worker shells out
 # to OpenTofu, Ansible and Helm and dials the libvirt socket, so its runtime image carries
-# that toolchain. It runs host-networked with /run/libvirt mounted (see docs/networking.md).
+# that toolchain. It runs host-networked with /run/libvirt mounted (see docs/deploy/providers/libvirt.md).
 # The ansible/, infra/ and migrations/ trees are mounted at runtime by compose (not baked in),
 # so edits take effect without a rebuild.
 # Build identity, passed in by `make images` and by .github/workflows/release.yml. See

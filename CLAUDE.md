@@ -73,7 +73,10 @@ act** - a repairer without those is a cluster shredder.
   *forms* the cluster).
 - **Add-ons:** Helm 4, driven from the catalog-as-data. `--server-side=false` is load-bearing
   (`helmArgs`): server-side apply, Helm 4's default for a new release, fails on the CRDs an
-  uninstalled chart leaves behind, so an add-on could be removed but never added back.
+  uninstalled chart leaves behind, so an add-on could be removed but never added back. Helm also never
+  *updates* the CRDs in a chart's `crds/` directory, so the catalog marks those charts
+  (`updateCRDs`) and the Helm manager applies their CRDs before every install - or an upgraded Envoy Gateway
+  meets the old Gateway API and quietly stops serving `TCPRoute`s and `UDPRoute`s.
 - **Secret store:** a central HashiCorp Vault (`internal/vault`, real impl `internal/vault/hcvault`)
   gives each cluster its own KV subtree and policies mirroring the portal's read/write model; the
   bundled **external-secrets** add-on consumes it in-cluster, and the portal's Secrets page surfaces it.
@@ -98,7 +101,10 @@ act** - a repairer without those is a cluster shredder.
   changes: every wiring step already gates on its own add-on being installed
   (`reconcileGatewayWiring`, `reconcileMonitoringWiring`, `reconcileVaultWiring`, `reconcileDNSWiring`,
   and the per-worker Longhorn disk), so this lifts an admission-time restriction and adds no new
-  tolerance.
+  tolerance. The one thing the add-ons do need from each other is a resource type: most publish a
+  `ServiceMonitor`, a kind only the monitoring stack brings, and Helm rejects their charts without it. So
+  the catalog says which (`crdsFrom`) and the Helm manager installs that stack's **CRDs alone** where they
+  are missing - rather than turning the metrics off, which nothing would undo when monitoring is added later.
 - **Custom catalogs:** per-user, self-defined Helm-chart add-ons (`internal/domain.CustomCatalog`,
   `internal/app/customcatalog.go`) - the tenant-facing counterpart to the built-in catalog, owned and
   group-shared like clusters. Selecting one onto a cluster copies its chart definition into the
@@ -366,6 +372,8 @@ answers to a different auth model:
   sets `X-Webauth-User`/`X-Webauth-Role` from the server-resolved actor (`accessTo`: view → `Viewer`,
   full → `Editor` - not Admin; "write on the cluster" is editing dashboards, not administering
   Grafana), and the add-on enables `[auth.proxy]` at install. No login screen, no shared password.
+  Grafana never demotes its **built-in administrator**, so that account needs a name no portal user can
+  have (`grafana.adminUser` in the catalog): left at `admin`, the platform's own admin was locked out.
   **These headers are trusted by Grafana, so the Proxier must delete any client-supplied copy before
   setting them** - otherwise a user forges their own role (same class as the `Origin` strip below).
   It is safe only because the tunnel is the sole network route in; production would also pin
@@ -407,8 +415,11 @@ address is set, and applies (idempotent `kubectl apply` on `control_plane[0]`) a
 
 - **The reserved IP is per-cluster, not per-node**, so it stays reserved (never recomputed) across pool
   edits - `admitSharedNetwork`/`scaleSharedStaticIPs` keep it in the `used` set alongside the VIP.
-- **The `GatewayWired` marker gates re-runs**, like `MonitoringWired` - but nothing clears it, because
-  the CRs live in etcd and a CNI/OS upgrade or node roll doesn't undo them.
+- **The `GatewayWired` marker gates re-runs**, like `MonitoringWired` - but no upgrade clears it, because
+  the CRs live in etcd and a CNI/OS upgrade or node roll doesn't undo them. What does undo them is one
+  of these add-ons being removed: the MetalLB chart owns its CRDs, so uninstalling it deletes the pool.
+  So **adding an add-on back clears the markers that depend on it** (`domain.Cluster.RewireAddon`: this
+  one, `VaultWired` and `StorageWired`), at the moment the app puts it on the cluster.
 - **The wiring gates on both add-ons being installed**, so a user who deselects `metallb`/`envoy-gateway`
   at create gets no pool/Gateway (the reservation is harmless).
 - **The same one-shot pass also wires HTTPS** (below), so it additionally holds on `cert-manager` being
@@ -524,7 +535,10 @@ Two responsibilities, split the same way the loop splits per-cluster from single
 
 - **Per-cluster lifecycle** (`EnsureCluster`/`ReleaseCluster`) is reconcile-loop work, gated by
   `Cluster.VaultWired` and running once `external-secrets` is installed (`reconcileVaultWiring`,
-  `vaultWiringReady`) - exactly like `reconcileDNSWiring`/`DNSWired`. Nothing clears the marker; the
+  `vaultWiringReady`) - exactly like `reconcileDNSWiring`/`DNSWired`. Only re-adding `external-secrets`
+  clears the marker (`Cluster.RewireAddon`, see *Default gateway*). The add-on's chart is told to keep
+  its CRDs when it is uninstalled: they carry the tenant's `ExternalSecret`s, whose finalizers nothing
+  could clear once the operator is gone, so deleting them hung the uninstall. The
   path is dropped by `releaseVault`, which runs in `PhaseDeleting` **before** `DestroyCluster` (same
   release-before-destroy ordering, and the same reason, as `releaseDNS`). A cluster's secret **data**
   is only ever deleted by `releaseVault`, never by a wiring re-run.
@@ -561,7 +575,7 @@ entrypoint initialises on first boot and unseals on every boot, then mints a tok
 **durable** one. It used to be `server -dev`, which is where a load-bearing invariant came from:
 **Vault's state must outlive its container, because `VaultWired` latches.** Dev mode's storage is
 in-memory, so a restart destroyed the mount and every policy while Postgres went on believing the work
-was done - nothing clears the marker, so `reconcileVaultWiring` never re-ran `EnsureCluster`, and
+was done - nothing in Vault clears the marker, so `reconcileVaultWiring` never re-ran `EnsureCluster`, and
 `EnsurePlatform` is logged-not-fatal and runs only at leader startup. The single visible symptom was a
 "View in Vault" token Vault **accepted** and which granted nothing (Vault issues a token naming a
 policy it does not have). `MintUserToken` now refuses that rather than minting it, and the worker
@@ -768,7 +782,8 @@ Bring-up ordering is load-bearing too: `mountNodeDisks` runs in **`PhaseWorkersR
 `PhaseInstallingAddons`, because Longhorn claims `/var/lib/longhorn` the moment it installs - if that
 path were still the root disk, the cluster's storage would silently land there and the real disk would
 never be used. The golden image already carries Longhorn's prerequisites (`open-iscsi`, `nfs-common`,
-`cryptsetup`, `iscsi_tcp`; see the `common` role).
+`cryptsetup`, `iscsi_tcp`; see the `longhorn_prereqs` role) - but not the 2 GiB of hugepages per node
+that its V2 engine wants, because the catalog leaves V2 off and the reservation starves small nodes.
 
 Longhorn's own console is proxied on the **Storage page** as a fourth `tunnel.App`
 (`Surface: SurfaceStorage`). It is **write-scoped** like Alertmanager and more sharply - longhorn-ui
@@ -930,7 +945,10 @@ action, its own gate).
 - **A cluster you cannot see is not a cluster that is broken.** When the API server is unreachable -
   or the health snapshot is older than `HealthMaxAge` - every node reads NotReady, and the honest
   conclusion is *I cannot see*, not *rebuild everything*. Acting on the second reading is how a
-  platform destroys a healthy cluster during a network partition.
+  platform destroys a healthy cluster during a network partition. **Nor is it one that has recovered**:
+  a known fault stands, with its clock stopped, until something that can see the node says otherwise.
+  That is the state after most repairs rather than a corner case, because the health sweep skips a
+  cluster that is not Ready and the snapshot goes stale meanwhile.
 - **…with exactly one exception, and it is why the infrastructure layer is consulted at all.** A VM the
   *hypervisor* says is off is a fault observed **below** the layer that has gone quiet, from an
   independent source. That corroboration is what makes control-plane repair possible: on a
@@ -947,9 +965,13 @@ action, its own gate).
 - **Quorum outranks the emergency.** Never replace a control plane while another etcd member is
   unreachable - the same refusal, for the same reason, as `EtcdDefragPolicy.DefragDue`.
 - **Give up loudly.** `MaxAttempts` then `Suspended`, with exponential backoff between, and attempts
-  **carried across a flap** so recovery is not an unlimited supply of fresh ones. A repair loop is
-  worse than the fault: it burns host capacity and hides the real cause. Suspension raises the
-  `auto-repair` health check to unhealthy - self-healing has stopped and a human is needed.
+  **carried across a flap** so recovery is not an unlimited supply of fresh ones - and across a change
+  of fault, because a VM that keeps dying is NotReady on every boot and would otherwise be started
+  forever. What does start over with a new fault is the LADDER: its own cheap rung is still to come. A
+  repair loop is worse than the fault: it burns host capacity and hides the real cause. Suspension
+  raises the `auto-repair` health check to unhealthy - self-healing has stopped and a human is needed.
+  It is decided by the first observation AFTER the last attempt, since only that knows whether it
+  worked.
 - **The attempt is recorded BEFORE the work**, never after - the same ordering contract as
   drain-before-destroy. A counter that only advances on success never gives up. It is also why
   `Target`/`Action` are persisted rather than re-derived: the Ready tick decides and `PhaseRepairing`
@@ -966,12 +988,14 @@ ordinary outcome of repairing a broken thing, and returning it would hand the jo
 re-running the same rung outside the policy that decided it was due.
 
 `provision.NodeReplacer` is the one genuinely new mechanism. `EnsureNodes` is *converge*, so a VM that
-exists but is broken already matches its spec; the OS upgrade only sidesteps this because a changed
-image forces the root volume's replacement (on libvirt, via the `terraform_data.node_volume_shape`
-trigger the module carries - see below). It is implemented as `tofu apply -replace`, and on libvirt it
-names the **root volume as well as the domain** - replacing the domain alone re-attaches the same copy-on-write root
-disk, repairing nothing - while deliberately **excluding the extra disks**, which hold the node's data
-and its Longhorn replicas. That extra-disk preservation is now **uniform across all three providers**,
+exists but is broken already matches its spec; the OS upgrade only sidesteps this because the node's
+image changes, which `NodeSpec.Rebuild` lets it act on (see *Infrastructure providers*). It is an
+`EnsureNodes` with a `-replace` for that one node, in a **single apply** - because the image a node is
+rebuilt from is not always the one it had (`repairImage`: the original may have been deleted since), and
+rebuilding it before the module is told so would use the old one. On libvirt it names the **root volume
+as well as the domain** - replacing the domain alone re-attaches the same copy-on-write root disk,
+repairing nothing - while deliberately **excluding the extra disks**, which hold the node's data and its
+Longhorn replicas. That extra-disk preservation is now **uniform across all three providers**,
 because each keeps a node's extra disks in a resource INDEPENDENT of its VM: a `libvirt_volume`, a
 `vsphere_virtual_disk` attached with `attach = true`, or a volume on the per-cluster Proxmox
 **disk-owner VM** attached by `path_in_datastore` (see *Node disks*). So a `-replace` of the node's VM
@@ -1091,6 +1115,33 @@ Where they differ, and what is load-bearing:
   (no suffix) on vSphere and Proxmox, built by `make golden-image-{vsphere,proxmox}` from the same
   `ansible/playbooks/golden-image.yml`. On Proxmox the module resolves the template NAME → numeric
   vm_id (a `proxmox_virtual_environment_vms` data lookup) to clone it.
+- **A node keeps the image it was cloned from.** An in-place Kubernetes upgrade moves the cluster's
+  version and touches no VM, so the cluster's current image is what a NEW node gets and nothing more:
+  `nodeSpecs` hands an existing node its own (`Node.Image`) and marks it `InService`, and only
+  `replaceNode` says otherwise (`NodeSpec.Rebuild`), about one node at a time. Every module rebuilds a VM
+  whose clone source changed, and OpenTofu plans all of a cluster's nodes in one go - so handing them all
+  the new image made the first edit after an upgrade destroy the whole cluster, sole control plane
+  included. The name is not enough on its own, because what it leads to moves too: libvirt reads each
+  disk's real backing image from the OpenTofu state (an image baked, or deleted, since the node was
+  created resolves differently), an image staged on a remote KVM host is never overwritten (running
+  disks are copy-on-write over that very file), and vSphere/Proxmox ignore `clone` on a VM that exists
+  (a template re-baked under the same name gets a new UUID / vm_id), so there a rebuild is requested
+  with `-replace`.
+- **No apply may destroy what is in service.** `tofurunner` plans, checks the plan and applies exactly
+  the plan it checked: one that would replace an `InService` node's VM or root disk, or re-create an
+  extra disk, is refused before anything is touched (`checkPlan`). The point above is why it should never
+  fire; this is what makes the next way of getting that wrong a failed step instead of a lost cluster.
+- **An interrupted apply is cleaned up after, not retried into.** OpenTofu saves its state when an apply
+  ends, and at most every 20 seconds until then. A killed worker therefore loses the record of whatever
+  it had just created, and every later apply fails on "already exists". On libvirt `removeLeftovers`
+  removes what the last apply's inputs name, the state does not record and no node in service can be
+  using. The refusals are the point: a state that does not know a node in service is a lost state, so
+  nothing is touched; an extra disk anything was ever written to stays; an image stays while any disk in
+  the pool reads from it. Those two are asked of libvirt, because the state is silent about exactly the
+  disks it lost track of.
+  vSphere and Proxmox have no such cleanup, for the reason they have no `NodePowerer`: everything goes
+  through OpenTofu, and nothing here could ask them what exists. *Production would* sweep there too -
+  above all on Proxmox, which does not refuse a second VM of the same name and MAC.
 - **Extra disks (`NodeDisk`).** Stable device identity comes from a platform-minted `WWN` on KVM
   (pinned on the virtual disk) and Proxmox (set as the disk **serial** → `/dev/disk/by-id/scsi-…`),
   both known up front; vSphere reads back the VMDK UUID (`DeviceID`). One `node_disks` Ansible role
@@ -1130,7 +1181,15 @@ Four rules keep it correct, and **new code must not break them**:
 
 - **Reconcile work is claimed, not assigned.** River's job uniqueness is on `ClusterID` across the
   active states, so one job per cluster runs platform-wide however many workers exist. Any new
-  per-cluster background work belongs in the queue, not in a ticker.
+  per-cluster background work belongs in the queue, not in a ticker. The other side of that uniqueness
+  is that **a worker which dies holding a job locks its cluster**: nothing else may touch it until
+  River gives the job up for dead (`KAAS_RECONCILE_JOB_TIMEOUT` + 5m). So a worker told to stop - which
+  is every deploy - must hand its jobs back first (`River.Stop`, `handBack`): it lets a step finish for
+  60s, then *interrupts* its tool rather than killing it (`internal/procstream`), and has 110s in all.
+  Four things keep that true: every `main` listens for **SIGTERM** and not only Ctrl-C, tools are
+  started through `procstream`, whatever holds a database connection for good returns it before the pool
+  is closed (`events.Broker.Close`; the pool waits for it forever), and the container's stop timeout stays
+  above `stopLimit`.
 - **Singleton loops are leader-elected** (`internal/reconcile/leader.go`, a `pg_advisory_lock`
   lease). The GC/metrics/health sweeps are plain tickers and GC *destroys infra* - anything similar
   (a periodic sweep, a cron-ish job) must run under the leader lease, never once per replica.

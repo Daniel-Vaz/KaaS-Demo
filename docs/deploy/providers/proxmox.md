@@ -72,7 +72,9 @@ KAAS_PROXMOX_BUDGET_DISK_GB=4096
 
 Proxmox golden images are VM **templates** named `<os>-k8s-<version>` on `KAAS_PROXMOX_NODE`, built with
 `make golden-image-proxmox`. The build needs a seed template that carries `qemu-guest-agent` and a disk
-grown past the stock image. Full steps in [Golden images § Proxmox](../golden-images.md#proxmox-ve).
+grown past the stock image. Full steps in [Golden images § Proxmox](../golden-images.md#proxmox-ve). Keep
+a template while any node cloned from it exists - see
+[Rebuilding or removing an image](../golden-images.md#rebuilding-or-removing-an-image).
 
 ## Optional: NetBox
 

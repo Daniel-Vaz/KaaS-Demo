@@ -200,6 +200,49 @@ func TestMonitoringStackStaysRemovable(t *testing.T) {
 	t.Fatal("kube-prometheus-stack is not in the shipped bundle")
 }
 
+// TestExternalSecretsKeepsItsCRDs: a chart that templates its CRDs deletes them on uninstall, and with
+// them every ExternalSecret on the cluster. Each of those has a finalizer that only the operator can
+// clear, and the operator is going away in the same uninstall - so removing the add-on hangs.
+func TestExternalSecretsKeepsItsCRDs(t *testing.T) {
+	_, _, rb := shipped(t)
+	const policy = `crds.annotations.helm\.sh/resource-policy`
+	for _, a := range rb.Addons {
+		if a.Name == "external-secrets" {
+			if got := a.Values[policy]; got != "keep" {
+				t.Fatalf("%s = %q, want \"keep\"", policy, got)
+			}
+			return
+		}
+	}
+	t.Fatal("external-secrets is not in the shipped bundle")
+}
+
+// TestMetricsNeedTheMonitoringCRDs: a chart told to publish a ServiceMonitor is rejected by a cluster
+// that does not know the kind, and only the monitoring stack brings it. Every such add-on has to say so,
+// or it cannot be installed on a cluster created without monitoring.
+func TestMetricsNeedTheMonitoringCRDs(t *testing.T) {
+	c, err := Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const stack = "kube-prometheus-stack"
+	found := 0
+	for _, a := range c.Addons {
+		for key, on := range a.Values {
+			if k := strings.ToLower(key); a.Name == stack || on != "true" || !strings.HasSuffix(k, "monitor.enabled") {
+				continue
+			}
+			found++
+			if a.CRDsFrom != stack {
+				t.Errorf("%s sets %s, so its crdsFrom must be %q, not %q", a.Name, key, stack, a.CRDsFrom)
+			}
+		}
+	}
+	if found == 0 {
+		t.Error("no add-on publishes a ServiceMonitor: this test looks for the wrong setting")
+	}
+}
+
 // TestResolveAddonOrdering checks that SortAddons/Resolve order by (Priority, Name) regardless of the
 // order add-ons appear in the bundle map (Go map iteration is randomized).
 func TestResolveAddonOrdering(t *testing.T) {
@@ -386,6 +429,18 @@ func TestValidateRejectsUnknownRef(t *testing.T) {
       ]}`)
 	if _, err := Parse(bad); err == nil {
 		t.Fatal("expected error: bundle a references unknown os")
+	}
+}
+
+func TestValidateRejectsUnusableCRDsFrom(t *testing.T) {
+	for from, ok := range map[string]bool{"stack": true, "no-crds": false, "unknown": false} {
+		_, err := Parse([]byte(`{"addons":[
+			{"name":"stack","type":"addon","version":"1","status":"supported","updateCRDs":true,"establishCRDs":["things.example.com"]},
+			{"name":"no-crds","type":"addon","version":"1","status":"supported"},
+			{"name":"a","type":"addon","version":"1","status":"supported","crdsFrom":"` + from + `"}]}`))
+		if (err == nil) != ok {
+			t.Errorf("crdsFrom %q: err = %v, want accepted = %v", from, err, ok)
+		}
 	}
 }
 

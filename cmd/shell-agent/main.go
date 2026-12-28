@@ -5,7 +5,7 @@
 // It hosts exactly what internal/shell/agent serves: the interactive bash+kubectl PTY (/exec) and
 // the request-driven kubectl seams the Workloads/Monitoring/Security pages use (/kube-exec,
 // /kube-logs). Like the worker it is host-networked (the only route to cluster API servers, see
-// docs/networking.md), but unlike the worker it deliberately carries NONE of the control plane's
+// docs/deploy/providers/libvirt.md), but unlike the worker it deliberately carries NONE of the control plane's
 // power: no libvirt socket, no SSH keys, no OpenTofu/Ansible/Helm, and - critically - no
 // KAAS_SECRET_KEY and no DATABASE_URL. Every request already carries its own cluster kubeconfig, so
 // this process needs neither the master key nor the database; not reading them here means a user who
@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"syscall"
 
 	"github.com/Daniel-Vaz/KaaS-demo/internal/kube/kubectl"
 	"github.com/Daniel-Vaz/KaaS-demo/internal/kvmhost"
@@ -49,7 +50,7 @@ func main() {
 	kubeExec := kubectl.NewLocalExecer(getenv("KAAS_KUBECTL_BIN", "kubectl"), workDir, kubeProxyURL)
 	ag := agent.New(token, runner, kubeExec, kubeProxyURL, log)
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	log.Info("shell-agent sandbox starting", "addr", addr, "work_dir", workDir, "auth", token != "", "kube_proxy", kubeProxyURL)

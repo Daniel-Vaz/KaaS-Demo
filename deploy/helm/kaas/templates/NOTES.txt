@@ -10,7 +10,7 @@ Portal:
 
 Sign in as {{ .Values.config.adminUsername }} / (config.adminPassword).
 
-Replicas - every tier scales; only Postgres is single (see docs/architecture.md#horizontal-scaling):
+Replicas - every tier scales; only Postgres is single (see docs/concepts/architecture.md#horizontal-scaling):
   web {{ .Values.web.replicaCount }} · api {{ .Values.api.replicaCount }} · worker {{ .Values.worker.replicaCount }} · shell {{ .Values.shell.replicaCount }}{{ if eq .Values.kvm.mode "remote" }} · socks tunnel {{ .Values.kvm.socks.tunnel.replicaCount }}{{ end }}
 
   kubectl -n {{ .Release.Namespace }} scale deploy/{{ include "kaas.fullname" . }}-api --replicas=5

@@ -106,10 +106,10 @@ Two shortcuts worth knowing:
 ## Development setup
 
 You need Go (the version in [`go.mod`](go.mod), currently **1.26**) and, for portal work, **Node
-20**. That is enough for `make build test vet` and the whole test suite.
+22.22+**. That is enough for `make build test vet` and the whole test suite.
 
 For the running stack you also want **Podman** with `podman compose`. Real mode additionally needs
-libvirt/KVM (or vCenter / Proxmox credentials), OpenTofu, Ansible and Helm - all of which are baked
+libvirt/KVM (or vCenter / Proxmox credentials), OpenTofu, Ansible and Helm 4 - all of which are baked
 into the worker image, so you only need them on the host if you run the worker outside a container.
 
 ```bash
@@ -182,7 +182,8 @@ The wasm build is worth running by hand if you touched anything near the exec ag
 PTY: four packages have build-tagged `js/wasm` counterparts that an ordinary `go build` never
 exercises.
 
-Real-libvirt regression tests are gated behind `KAAS_TEST_LIBVIRT=1` and skipped by default.
+Real-libvirt regression tests are gated behind `KAAS_TEST_LIBVIRT=1` and skipped by default. So are the
+two that need a throwaway Postgres: point `KAAS_TEST_DATABASE_URL` at one (CI does).
 
 ## Commit messages
 

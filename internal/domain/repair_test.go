@@ -161,7 +161,7 @@ func TestFleetBreakerStandsDown(t *testing.T) {
 
 	faults, observable := ObserveFaults(c, obs, p)
 	c.RepairState()
-	MergeFaults(c.Repair, c, faults, p, now.Add(-time.Hour)) // long past the grace
+	MergeFaults(c.Repair, c, RepairObservation{Now: now.Add(-time.Hour)}, faults, observable, p) // long past the grace
 	if plan, _ := p.Plan(c, obs, faults, observable); plan.Act() {
 		t.Fatalf("planned %s with 90%% of the fleet unhealthy", plan.Action)
 	}
@@ -180,7 +180,7 @@ func TestFleetBreakerNeedsTwoUnhealthyClusters(t *testing.T) {
 	// The whole fleet is "100% unhealthy" - but that whole fleet is this one cluster.
 	obs := RepairObservation{Health: snap, Now: now, FleetUnhealthy: 1.0, FleetUnhealthyN: 1}
 	faults, observable := ObserveFaults(c, obs, p)
-	MergeFaults(c.RepairState(), c, faults, p, start)
+	MergeFaults(c.RepairState(), c, RepairObservation{Now: start}, faults, observable, p)
 
 	plan, reason := p.Plan(c, obs, faults, observable)
 	if plan.Action != ActionRestartKubelet {
@@ -198,7 +198,7 @@ func TestNotReadyGraceThenRestartKubelet(t *testing.T) {
 	obs := RepairObservation{Health: snap, Now: start}
 
 	faults, observable := ObserveFaults(c, obs, p)
-	MergeFaults(c.RepairState(), c, faults, p, start)
+	MergeFaults(c.RepairState(), c, RepairObservation{Now: start}, faults, observable, p)
 
 	if plan, _ := p.Plan(c, obs, faults, observable); plan.Act() {
 		t.Fatalf("planned %s immediately; the NotReady grace should hold", plan.Action)
@@ -209,7 +209,7 @@ func TestNotReadyGraceThenRestartKubelet(t *testing.T) {
 	snap.CollectedAt = later
 	obs = RepairObservation{Health: snap, Now: later}
 	faults, observable = ObserveFaults(c, obs, p)
-	MergeFaults(c.Repair, c, faults, p, later)
+	MergeFaults(c.Repair, c, RepairObservation{Now: later}, faults, observable, p)
 	if since := c.Repair.Nodes["test-wk-0"].UnhealthySince; since == nil || !since.Equal(start) {
 		t.Fatalf("UnhealthySince = %v, want it pinned to the first observation %v", since, start)
 	}
@@ -268,26 +268,86 @@ func TestBackoffHoldsBetweenAttempts(t *testing.T) {
 func TestSuspendsAfterMaxAttempts(t *testing.T) {
 	p := repairTestPolicy()
 	now := time.Now()
-	r := &ClusterRepair{}
-	for i := 1; i <= p.MaxAttempts; i++ {
-		r.RecordAttempt(RepairPlan{Target: "test-wk-0", Action: ActionReplace}, p, now)
-		r.CompleteAttempt()
-	}
-	st := r.Nodes["test-wk-0"]
-	if !st.Suspended {
-		t.Fatalf("node not suspended after %d attempts", st.Attempts)
+	since := now.Add(-2 * time.Hour)
+	after := func(worked bool) (*Cluster, RepairObservation) {
+		c := repairTestCluster("test-wk-0")
+		c.Repair = &ClusterRepair{Nodes: map[string]*NodeRepairState{"test-wk-0": {Fault: FaultNotReady, UnhealthySince: &since}}}
+		for i := 1; i <= p.MaxAttempts; i++ {
+			c.Repair.RecordAttempt(RepairPlan{Target: "test-wk-0", Action: ActionReplace}, p, since)
+			c.Repair.CompleteAttempt()
+		}
+		if c.Repair.Nodes["test-wk-0"].Suspended {
+			t.Fatal("gave up on the last attempt before anyone could see whether it worked")
+		}
+		snap := healthy(now, "test-cp-0", "test-wk-0")
+		if !worked {
+			notReady(snap, "test-wk-0")
+		}
+		return c, RepairObservation{Health: snap, Now: now}
 	}
 
-	// And a suspended node is never planned for again.
-	c := repairTestCluster("test-wk-0")
-	c.Repair = r
-	since := now.Add(-2 * time.Hour)
-	st.Fault, st.UnhealthySince, st.LastActionAt = FaultNotReady, &since, nil
-	snap := notReady(healthy(now, "test-cp-0", "test-wk-0"), "test-wk-0")
-	obs := RepairObservation{Health: snap, Now: now}
+	c, obs := after(false)
 	faults, observable := ObserveFaults(c, obs, p)
+	MergeFaults(c.Repair, c, obs, faults, observable, p)
+	if st := c.Repair.Nodes["test-wk-0"]; !st.Suspended || st.Note == "" {
+		t.Fatalf("still faulty after %d attempts, but not suspended: %+v", p.MaxAttempts, st)
+	}
+	// And a suspended node is never planned for again.
 	if plan, _ := p.Plan(c, obs, faults, observable); plan.Act() {
 		t.Fatalf("planned %s on a suspended node", plan.Action)
+	}
+
+	c, obs = after(true)
+	faults, observable = ObserveFaults(c, obs, p)
+	MergeFaults(c.Repair, c, obs, faults, observable, p)
+	if st := c.Repair.Nodes["test-wk-0"]; st.Suspended || st.Fault != "" {
+		t.Fatalf("the last attempt worked, but the node reads %+v", st)
+	}
+}
+
+// TestUnseenIsNotRecovered is the other half of TestUnobservableClusterIsNotBroken: a cluster nobody can
+// see reports no faults, and that must not be read as every broken node having recovered. It happens
+// after most repairs, because the health sweep skips a cluster while it is being repaired.
+func TestUnseenIsNotRecovered(t *testing.T) {
+	p := repairTestPolicy()
+	seen := time.Now()
+	now := seen.Add(10 * time.Minute)
+	down := healthy(now, "test-cp-0", "test-wk-0")
+	down.Checks = []HealthCheck{{ID: "api-server", Status: HealthUnhealthy}}
+	for name, obs := range map[string]RepairObservation{
+		"snapshot out of date":   {Now: now, Health: healthy(seen, "test-cp-0", "test-wk-0")},
+		"API server unreachable": {Now: now, Health: down},
+		"no snapshot":            {Now: now},
+		"only the VMs seen":      {Now: now, Powered: map[string]bool{"test-cp-0": true, "test-wk-0": true}},
+	} {
+		for state, before := range map[string]NodeRepairState{
+			"waiting":   {Fault: FaultNotReady},
+			"tried":     {Fault: FaultNotReady, Attempts: 1, LastAction: ActionRestartKubelet, LastActionAt: &seen},
+			"exhausted": {Fault: FaultMissing, Attempts: p.MaxAttempts, LastAction: ActionReplace, LastActionAt: &seen},
+			"suspended": {Fault: FaultNotReady, Attempts: p.MaxAttempts, Suspended: true},
+			"booting":   {Fault: FaultVMDown, Attempts: 1, LastAction: ActionPowerOn, LastActionAt: &seen},
+		} {
+			t.Run(name+"/"+state, func(t *testing.T) {
+				since := seen.Add(-15 * time.Minute)
+				got := before
+				got.UnhealthySince = &since
+				c := repairTestCluster("test-wk-0")
+				c.Repair = &ClusterRepair{ObservedAt: seen, Nodes: map[string]*NodeRepairState{"test-wk-0": &got}}
+
+				faults, observable := ObserveFaults(c, obs, p)
+				MergeFaults(c.Repair, c, obs, faults, observable, p)
+
+				st := c.Repair.Nodes["test-wk-0"]
+				if st.Fault != before.Fault || st.Attempts != before.Attempts || st.LastAction != before.LastAction || st.Suspended != before.Suspended || st.RepairedAt != nil {
+					t.Fatalf("an unseen node changed from %+v to %+v", before, *st)
+				}
+				// Broken for 15 minutes when it was last seen, and so for 15 minutes now: a rebuild must not
+				// come due in the dark.
+				if elapsed := now.Sub(*st.UnhealthySince); elapsed != 15*time.Minute {
+					t.Fatalf("counted %s towards a rebuild, want the 15m it was seen to be broken", elapsed)
+				}
+			})
+		}
 	}
 }
 
@@ -408,7 +468,7 @@ func TestWorkersBeforeControlPlanes(t *testing.T) {
 	notReady(snap, "test-wk-0")
 	obs := RepairObservation{Health: snap, Now: now}
 	faults, observable := ObserveFaults(c, obs, p)
-	MergeFaults(c.RepairState(), c, faults, p, start)
+	MergeFaults(c.RepairState(), c, RepairObservation{Now: start}, faults, observable, p)
 
 	plan, _ := p.Plan(c, obs, faults, observable)
 	if plan.Target != "test-wk-0" {
@@ -429,7 +489,7 @@ func TestMissingNodeGetsStartupGraceThenRejoin(t *testing.T) {
 	if faults["test-wk-0"] != FaultMissing {
 		t.Fatalf("fault = %q, want %q", faults["test-wk-0"], FaultMissing)
 	}
-	MergeFaults(c.RepairState(), c, faults, p, start)
+	MergeFaults(c.RepairState(), c, RepairObservation{Now: start}, faults, observable, p)
 	if plan, _ := p.Plan(c, obs, faults, observable); plan.Act() {
 		t.Fatalf("planned %s inside the startup grace", plan.Action)
 	}
@@ -438,7 +498,7 @@ func TestMissingNodeGetsStartupGraceThenRejoin(t *testing.T) {
 	snap.CollectedAt = now
 	obs = RepairObservation{Health: snap, Now: now}
 	faults, observable = ObserveFaults(c, obs, p)
-	MergeFaults(c.Repair, c, faults, p, now)
+	MergeFaults(c.Repair, c, RepairObservation{Now: now}, faults, observable, p)
 	plan, reason := p.Plan(c, obs, faults, observable)
 	if plan.Action != ActionRejoin {
 		t.Fatalf("plan = %s (%s), want rejoin", plan.Action, reason)
@@ -470,7 +530,7 @@ func TestRecoveryClearsStateAndFlappingCarriesAttempts(t *testing.T) {
 
 	// Recovered.
 	recovered := start.Add(20 * time.Minute)
-	MergeFaults(c.Repair, c, map[string]NodeFault{}, p, recovered)
+	MergeFaults(c.Repair, c, RepairObservation{Now: recovered}, map[string]NodeFault{}, true, p)
 	st := c.Repair.Nodes["test-wk-0"]
 	if st.Fault != "" || st.UnhealthySince != nil {
 		t.Fatalf("recovery did not clear the fault: %+v", st)
@@ -481,16 +541,83 @@ func TestRecoveryClearsStateAndFlappingCarriesAttempts(t *testing.T) {
 
 	// Fails again inside the flap window: attempts carry over rather than resetting.
 	again := recovered.Add(10 * time.Minute)
-	MergeFaults(c.Repair, c, map[string]NodeFault{"test-wk-0": FaultNotReady}, p, again)
+	MergeFaults(c.Repair, c, RepairObservation{Now: again}, map[string]NodeFault{"test-wk-0": FaultNotReady}, true, p)
 	if got := c.Repair.Nodes["test-wk-0"].Attempts; got != 2 {
 		t.Fatalf("attempts after a flap = %d, want 2 carried forward", got)
 	}
 
 	// A node that stays healthy well past the window is forgotten entirely.
-	MergeFaults(c.Repair, c, map[string]NodeFault{}, p, again)
-	MergeFaults(c.Repair, c, map[string]NodeFault{}, p, again.Add(10*p.flapWindow()))
+	MergeFaults(c.Repair, c, RepairObservation{Now: again}, map[string]NodeFault{}, true, p)
+	MergeFaults(c.Repair, c, RepairObservation{Now: again.Add(10 * p.flapWindow())}, map[string]NodeFault{}, true, p)
 	if _, ok := c.Repair.Nodes["test-wk-0"]; ok {
 		t.Fatal("a long-healthy node kept its repair state forever")
+	}
+}
+
+// TestFlappingNodeEscalates: a node that fails again soon after a repair goes on where the last episode
+// stopped. Its kubelet has been restarted already, so the next thing to try is the rebuild.
+func TestFlappingNodeEscalates(t *testing.T) {
+	p := repairTestPolicy()
+	start := time.Now()
+	c := repairTestCluster("test-wk-0")
+	c.Repair = &ClusterRepair{Nodes: map[string]*NodeRepairState{
+		"test-wk-0": {Fault: FaultNotReady, UnhealthySince: &start, Attempts: 1, LastAction: ActionRestartKubelet, LastActionAt: &start},
+	}}
+	at := func(after time.Duration, ready bool) RepairPlan {
+		now := start.Add(after)
+		snap := healthy(now, "test-cp-0", "test-wk-0")
+		if !ready {
+			notReady(snap, "test-wk-0")
+		}
+		obs := RepairObservation{Health: snap, Now: now}
+		faults, observable := ObserveFaults(c, obs, p)
+		MergeFaults(c.Repair, c, obs, faults, observable, p)
+		plan, _ := p.Plan(c, obs, faults, observable)
+		return plan
+	}
+	at(5*time.Minute, true)
+	at(10*time.Minute, false)
+	if plan := at(25*time.Minute, false); plan.Act() {
+		t.Fatalf("planned %s again, 15m into the second episode", plan.Action)
+	}
+	if plan := at(45*time.Minute, false); plan.Action != ActionReplace {
+		t.Fatalf("plan = %q, want replace: the cheap repair did not last", plan.Action)
+	}
+}
+
+// TestChangedFaultIsNotACleanSlate: a VM that was powered on is NotReady while it boots. That is a new
+// fault with a cheap repair of its own, but the same broken node: what was spent on it still counts, and
+// a node that was given up on is not picked up again because somebody switched it off to look at it.
+func TestChangedFaultIsNotACleanSlate(t *testing.T) {
+	p := repairTestPolicy()
+	start := time.Now()
+	since := start.Add(-time.Hour)
+	c := repairTestCluster("test-wk-0")
+	c.Repair = &ClusterRepair{Nodes: map[string]*NodeRepairState{
+		"test-wk-0": {Fault: FaultVMDown, UnhealthySince: &since, Attempts: 1, LastAction: ActionPowerOn, LastActionAt: &start},
+	}}
+	at := func(after time.Duration, up bool) RepairPlan {
+		now := start.Add(after)
+		obs := RepairObservation{Now: now, Health: notReady(healthy(now, "test-cp-0", "test-wk-0"), "test-wk-0"),
+			Powered: map[string]bool{"test-cp-0": true, "test-wk-0": up}}
+		faults, observable := ObserveFaults(c, obs, p)
+		MergeFaults(c.Repair, c, obs, faults, observable, p)
+		plan, _ := p.Plan(c, obs, faults, observable)
+		return plan
+	}
+	if plan := at(time.Minute, true); plan.Act() {
+		t.Fatalf("planned %s on a node that is still booting", plan.Action)
+	}
+	if plan := at(12*time.Minute, true); plan.Action != ActionRestartKubelet {
+		t.Fatalf("plan = %q, want restart-kubelet: nothing has been tried against this fault yet", plan.Action)
+	}
+	if got := c.Repair.Nodes["test-wk-0"].Attempts; got != 1 {
+		t.Fatalf("attempts = %d after the fault changed, want the 1 already made", got)
+	}
+
+	c.Repair.Nodes["test-wk-0"].Attempts, c.Repair.Nodes["test-wk-0"].Suspended = p.MaxAttempts, true
+	if plan := at(14*time.Minute, false); plan.Act() || !c.Repair.Nodes["test-wk-0"].Suspended {
+		t.Fatalf("a node that was given up on is picked up again (%q) because its VM was switched off", plan.Action)
 	}
 }
 
@@ -504,7 +631,7 @@ func TestMergeFaultsDropsDepartedNodes(t *testing.T) {
 	c.Repair = &ClusterRepair{Nodes: map[string]*NodeRepairState{
 		"test-wk-9": {Fault: FaultNotReady, UnhealthySince: &since},
 	}}
-	MergeFaults(c.Repair, c, map[string]NodeFault{}, p, now)
+	MergeFaults(c.Repair, c, RepairObservation{Now: now}, map[string]NodeFault{}, true, p)
 	if _, ok := c.Repair.Nodes["test-wk-9"]; ok {
 		t.Fatal("kept repair state for a node that is no longer desired")
 	}
@@ -573,9 +700,9 @@ func TestReplaceGateBlocksOnlyTheDestructiveRung(t *testing.T) {
 
 	// The cheap rung is unaffected: a fresh fault still gets a kubelet restart.
 	c.Repair = &ClusterRepair{}
-	MergeFaults(c.Repair, c, faults, p, start)
+	MergeFaults(c.Repair, c, RepairObservation{Now: start}, faults, observable, p)
 	faults, observable = ObserveFaults(c, obs, p)
-	MergeFaults(c.Repair, c, faults, p, now)
+	MergeFaults(c.Repair, c, RepairObservation{Now: now}, faults, observable, p)
 	c.Repair.Nodes["test-wk-0"].UnhealthySince = &since
 	if plan, _ := p.Plan(c, obs, faults, observable); plan.Action != ActionRestartKubelet {
 		t.Fatalf("plan = %s, want restart-kubelet to remain available", plan.Action)
@@ -620,7 +747,7 @@ func TestSingleNodeClusterIsStillRepairable(t *testing.T) {
 		Now:     now,
 	}
 	faults, observable := ObserveFaults(c, obs, p)
-	MergeFaults(c.RepairState(), c, faults, p, now)
+	MergeFaults(c.RepairState(), c, RepairObservation{Now: now}, faults, observable, p)
 
 	plan, reason := p.Plan(c, obs, faults, observable)
 	if plan.Action != ActionPowerOn {

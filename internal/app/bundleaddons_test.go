@@ -137,3 +137,47 @@ func TestBundleAddonsOptionalAllowsDeselectionAtCreate(t *testing.T) {
 		t.Errorf("add-ons = %v, want the bundle's %v", addonNames(full), bundled)
 	}
 }
+
+// An add-on that comes back onto a cluster is wired up again. Removing it may have taken the platform's
+// own objects with it (its chart owns the CRDs they are made of), and the markers that say "already
+// done" would otherwise leave the cluster without them for good.
+func TestAddonThatComesBackIsWiredAgain(t *testing.T) {
+	a, alice := newPoolApp(t)
+	c, err := a.CreateCluster(alice, CreateRequest{Name: "dev", Size: "small"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := addonNames(c)
+	for _, tc := range []struct {
+		addon                   string
+		gateway, vault, storage bool // is this wiring still marked done afterwards?
+	}{
+		{"metallb", false, true, true},
+		{"envoy-gateway", false, true, true},
+		{"cert-manager", false, true, true},
+		{"external-secrets", true, false, true},
+		{"longhorn", true, true, false},
+		{"metrics-server", true, true, true},
+	} {
+		t.Run(tc.addon, func(t *testing.T) {
+			// The cluster as it stands once the add-on is gone.
+			c, err := a.Store.GetCluster(c.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.Phase, c.GatewayWired, c.VaultWired, c.StorageWired = domain.PhaseReady, true, true, "disks"
+			c.Addons = slices.DeleteFunc(c.Addons, func(ad domain.Addon) bool { return ad.Name == tc.addon })
+			if err := a.Store.UpdateCluster(c); err != nil {
+				t.Fatal(err)
+			}
+			got, err := a.UpdateCluster(alice, c.ID, UpdateRequest{Addons: &all})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.GatewayWired != tc.gateway || got.VaultWired != tc.vault || (got.StorageWired != "") != tc.storage {
+				t.Errorf("still marked done: gateway %v, vault %v, storage %q; want %v, %v, %v",
+					got.GatewayWired, got.VaultWired, got.StorageWired, tc.gateway, tc.vault, tc.storage)
+			}
+		})
+	}
+}

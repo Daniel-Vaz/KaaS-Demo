@@ -40,6 +40,9 @@
         name: "kubeadm={{ k8s_version }}-*"
         state: present
         update_cache: true
+        # Ubuntu installs its own updates in the background, and on a node that has fallen behind that
+        # holds the package lock for minutes. The default wait of 60 seconds fails the playbook.
+        lock_timeout: 600
         allow_change_held_packages: true
 
     - name: Hold kubeadm at the target version
@@ -74,6 +77,7 @@
           - "kubectl={{ k8s_version }}-*"
         state: present
         update_cache: true
+        lock_timeout: 600
         allow_change_held_packages: true
 
     - name: Hold kubelet and kubectl at the target version

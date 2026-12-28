@@ -67,8 +67,8 @@ locals {
 }
 
 # Resolve each golden-image template NAME to its numeric vm_id on the target node - the clone source.
-# A missing template yields an empty vms list and fails the plan at the vm_id lookup below, and the
-# reconciler preflights it before ever draining a node for a rolling OS replacement
+# A missing template yields an empty vms list, which the postcondition turns into a message someone can
+# act on; the reconciler also preflights it before ever draining a node for a rolling OS replacement
 # (internal/provision/proxmox.ImageAvailable).
 data "proxmox_virtual_environment_vms" "template" {
   for_each = local.templates
@@ -81,6 +81,13 @@ data "proxmox_virtual_environment_vms" "template" {
   filter {
     name   = "template"
     values = ["true"]
+  }
+
+  lifecycle {
+    postcondition {
+      condition     = length(self.vms) > 0
+      error_message = "There is no VM template named ${each.value} on this Proxmox node. A template is needed for as long as any node cloned from it exists: build it again under the same name (make golden-image-proxmox)."
+    }
   }
 }
 
@@ -219,14 +226,30 @@ resource "proxmox_virtual_environment_vm" "node" {
   }
 
   # In dhcp mode the address is only knowable once the guest agent reports it, and it is the output
-  # the whole control plane keys on - the ipv4_addresses read below blocks on it. Nothing here needs
-  # replacing when a node is rolled onto a new image: clone{ vm_id } is ForceNew, so pointing a node
-  # at a different template rebuilds that one VM, natively.
+  # the whole control plane keys on - the ipv4_addresses read below blocks on it.
   lifecycle {
     ignore_changes = [
+      # clone{} is ForceNew, and the template is identified by its numeric vm_id - which a template
+      # re-baked under the same name does not keep. Without this, rebuilding a golden image would make
+      # the next edit of every cluster cloned from it destroy and rebuild all of that cluster's VMs at
+      # once. What a VM was cloned from only matters at the moment it is created. Rolling a node onto
+      # another image is asked for by name instead: the provisioner passes -replace for that one VM, and
+      # a replaced VM is created from this configuration as it stands (ignore_changes suppresses
+      # updates, never creation).
+      clone,
       # The clone source's post-boot cloud-init state is Proxmox's to manage; only OUR inputs (size,
       # image, network) should drive changes.
       started,
     ]
   }
+}
+
+# The golden image each VM was cloned from, by name. With the clone source ignored above this is the
+# only record of it, and what the provisioner compares when it is asked to rebuild a node: a VM that
+# already names the wanted image is not built a second time (tofurunner.RebuildAddrs). It follows the
+# VMs, so a rebuild that was cut short still counts as outstanding.
+resource "terraform_data" "node_image" {
+  for_each   = local.nodes
+  input      = each.value.image
+  depends_on = [proxmox_virtual_environment_vm.node]
 }

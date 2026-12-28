@@ -1,6 +1,6 @@
 // Package execagent resolves WHICH exec agent an API replica talks to.
 //
-// The API cannot reach cluster VMs (docs/networking.md), so every real cluster interaction - the
+// The API cannot reach cluster VMs (docs/deploy/providers/libvirt.md), so every real cluster interaction - the
 // Terminal's PTY, the Workloads page's kubectl calls, Monitoring's PromQL, Security's Trivy reads -
 // is forwarded to a host-networked exec agent (cmd/shell-agent, the `shell` sandbox). That agent is
 // horizontally scalable by construction: it keeps NO state between requests (each request carries

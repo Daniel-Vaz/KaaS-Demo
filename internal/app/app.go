@@ -1414,6 +1414,9 @@ func (a *App) applyCustomAddonSelection(actor *domain.User, c *domain.Cluster, r
 // leaving every other add-on untouched. order gives the deterministic append order for additions.
 // A governed add-on in `want` is kept (a pending removal is cancelled); one not in `want` is marked
 // "removing"; a wanted name not yet present is appended from `want`. Returns whether anything changed.
+//
+// Every add-on that comes (back) onto the cluster also gets its platform wiring redone: see
+// domain.Cluster.RewireAddon.
 func reconcileAddonSet(c *domain.Cluster, want map[string]domain.Addon, order []string, governs func(domain.Addon) bool) bool {
 	changed := false
 	next := make([]domain.Addon, 0, len(c.Addons)+len(want))
@@ -1427,6 +1430,7 @@ func reconcileAddonSet(c *domain.Cluster, want map[string]domain.Addon, order []
 			seen[ad.Name] = true
 			if ad.Phase == "removing" { // re-adding cancels a pending removal
 				ad.Phase = "pending"
+				c.RewireAddon(ad.Name)
 				changed = true
 			}
 			next = append(next, ad)
@@ -1441,6 +1445,7 @@ func reconcileAddonSet(c *domain.Cluster, want map[string]domain.Addon, order []
 	for _, name := range order { // additions, in request order
 		if !seen[name] {
 			next = append(next, want[name])
+			c.RewireAddon(name)
 			seen[name] = true
 			changed = true
 		}
@@ -2632,7 +2637,7 @@ func (a *App) Register(username, password string) (*domain.User, error) {
 // (In ldap mode the response is still uniform, but the response TIME is not: a local account costs
 // a bcrypt compare, an unknown one costs a round trip to a domain controller. Closing that channel
 // would mean always doing both, on every login. We accept the oracle instead - see
-// docs/architecture.md's "production would…" list.)
+// the "Fidelity stance" in CLAUDE.md.)
 //
 // Local accounts are tried FIRST, and this is the break-glass guarantee: the seeded admin
 // authenticates with its own password even when the directory is unreachable, which is what keeps
@@ -3585,12 +3590,12 @@ func workDir() string {
 	return getenv("KAAS_WORK_DIR", filepath.Join(os.TempDir(), "kaas-workspaces"))
 }
 
-// reconcileJobTimeout is River's per-job SIGKILL budget for a single reconcile phase (see
-// river.go). 15m covers the slowest LOCAL step (a `helm --wait` install); it does NOT size for
-// EnsureNodes uploading a cluster's base image to a remote KVM host over the KAAS_KVM_HOST SSH
-// tunnel - that transfer can legitimately take much longer on a slow link, and a timeout shorter
-// than it means the job is killed and retried before the upload ever finishes, forever. There is no
-// good default for "how slow is your link to the hypervisor", so this is a knob, not a constant.
+// reconcileJobTimeout is River's time limit for a single reconcile phase (see river.go). 15m covers the
+// slowest LOCAL step (a `helm --wait` install); it does NOT size for EnsureNodes uploading a cluster's
+// base image to a remote KVM host over the KAAS_KVM_HOST SSH tunnel - that transfer can legitimately
+// take much longer on a slow link, and a timeout shorter than it means the job is cut off and retried
+// before the upload ever finishes, forever. There is no good default for "how slow is your link to the
+// hypervisor", so this is a knob, not a constant.
 func reconcileJobTimeout(log *slog.Logger) time.Duration {
 	raw := getenv("KAAS_RECONCILE_JOB_TIMEOUT", "15m")
 	d, err := time.ParseDuration(raw)
@@ -3897,7 +3902,7 @@ func buildHealthChecker(log *slog.Logger, kvm *kvmhost.Host) (health.Checker, er
 // buildShellBackend selects the in-browser cluster terminal backend from KAAS_SHELL (fake|worker).
 // fake is an in-process pseudo-terminal that synthesizes kubectl output from control-plane state
 // (keeps make up-fake demoable). worker is the API-side proxy: it can't reach clusters itself, so it
-// bridges each session to the host-networked worker's exec agent (see docs/networking.md).
+// bridges each session to the host-networked worker's exec agent (see docs/deploy/providers/libvirt.md).
 func buildShellBackend(log *slog.Logger) (shell.Backend, error) {
 	switch strings.ToLower(getenv("KAAS_SHELL", "fake")) {
 	case "fake":
@@ -4100,6 +4105,9 @@ func (a *App) Close() {
 		a.river.Stop()
 	}
 	a.kvm.Stop()
+	if a.Broker != nil {
+		a.Broker.Close()
+	}
 	if c, ok := a.Store.(interface{ Close() }); ok {
 		c.Close()
 	}

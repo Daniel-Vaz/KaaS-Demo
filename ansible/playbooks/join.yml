@@ -51,7 +51,7 @@
     - name: Wait for each worker node to become Ready
       # super-admin.conf, not admin.conf: this can run right after initial cluster bring-up, before
       # admin.conf's kubeadm:cluster-admins ClusterRoleBinding has propagated through the RBAC
-      # authorizer's cache - see docs/configuration-management.md.
+      # authorizer's cache.
       ansible.builtin.command: >
         kubectl --kubeconfig /etc/kubernetes/super-admin.conf wait node/{{ item }}
         --for=condition=Ready --timeout=300s

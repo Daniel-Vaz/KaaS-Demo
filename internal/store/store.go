@@ -65,7 +65,7 @@ type Store interface {
 	ClustersDueRepair(cutoff time.Time) ([]*domain.Cluster, error)
 
 	// Users are tenant accounts - local ones with a bcrypt password, or directory ones provisioned
-	// on first login (see internal/auth, internal/authn, docs/architecture.md). CreateUser and
+	// on first login (see internal/auth, internal/authn, docs/concepts/architecture.md). CreateUser and
 	// UpdateUser return ErrConflict on a duplicate username. GetUser/GetUserByUsername return
 	// ErrNotFound when absent.
 	CreateUser(u *domain.User) error
@@ -113,7 +113,7 @@ type Store interface {
 	SaveSecret(clusterID string, kind domain.SecretKind, ciphertext []byte) error
 	GetSecret(clusterID string, kind domain.SecretKind) ([]byte, error)
 
-	// Operations are the per-cluster action/audit history (see docs/architecture.md).
+	// Operations are the per-cluster action/audit history (see docs/concepts/architecture.md).
 	// RecordOperation appends one; ListOperations returns them newest-first; CompleteOperations
 	// marks every still-in-progress operation with generation <= throughGeneration finished at
 	// `at` - the reconciler calls it once a cluster has converged to a generation. It deliberately
