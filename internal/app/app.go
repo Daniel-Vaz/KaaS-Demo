@@ -3585,12 +3585,12 @@ func workDir() string {
 	return getenv("KAAS_WORK_DIR", filepath.Join(os.TempDir(), "kaas-workspaces"))
 }
 
-// reconcileJobTimeout is River's per-job SIGKILL budget for a single reconcile phase (see
-// river.go). 15m covers the slowest LOCAL step (a `helm --wait` install); it does NOT size for
-// EnsureNodes uploading a cluster's base image to a remote KVM host over the KAAS_KVM_HOST SSH
-// tunnel - that transfer can legitimately take much longer on a slow link, and a timeout shorter
-// than it means the job is killed and retried before the upload ever finishes, forever. There is no
-// good default for "how slow is your link to the hypervisor", so this is a knob, not a constant.
+// reconcileJobTimeout is River's time limit for a single reconcile phase (see river.go). 15m covers the
+// slowest LOCAL step (a `helm --wait` install); it does NOT size for EnsureNodes uploading a cluster's
+// base image to a remote KVM host over the KAAS_KVM_HOST SSH tunnel - that transfer can legitimately
+// take much longer on a slow link, and a timeout shorter than it means the job is cut off and retried
+// before the upload ever finishes, forever. There is no good default for "how slow is your link to the
+// hypervisor", so this is a knob, not a constant.
 func reconcileJobTimeout(log *slog.Logger) time.Duration {
 	raw := getenv("KAAS_RECONCILE_JOB_TIMEOUT", "15m")
 	d, err := time.ParseDuration(raw)
@@ -4100,6 +4100,9 @@ func (a *App) Close() {
 		a.river.Stop()
 	}
 	a.kvm.Stop()
+	if a.Broker != nil {
+		a.Broker.Close()
+	}
 	if c, ok := a.Store.(interface{ Close() }); ok {
 		c.Close()
 	}

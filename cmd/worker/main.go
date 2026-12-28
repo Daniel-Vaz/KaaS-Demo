@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/Daniel-Vaz/KaaS-demo/internal/app"
@@ -37,7 +38,9 @@ func main() {
 	}
 	defer a.Close()
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// SIGTERM is how Podman and Kubernetes ask a container to stop. The deferred stop() runs before
+	// a.Close(), so a second signal while the queue is draining ends the process at once.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	if err := a.StartReconciler(ctx); err != nil {
@@ -58,7 +61,7 @@ func main() {
 
 	// Service role: reconcile until signalled.
 	<-ctx.Done()
-	log.Info("worker shutting down")
+	log.Info("worker shutting down - finishing or handing back the steps in flight")
 }
 
 // seedAndWatch creates one demo cluster, prints its events, and returns once it is Ready.

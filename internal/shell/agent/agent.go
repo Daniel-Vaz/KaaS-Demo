@@ -19,7 +19,6 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -29,6 +28,7 @@ import (
 	"strings"
 
 	"github.com/Daniel-Vaz/KaaS-demo/internal/domain"
+	"github.com/Daniel-Vaz/KaaS-demo/internal/httpserve"
 	"github.com/Daniel-Vaz/KaaS-demo/internal/kube"
 	"github.com/Daniel-Vaz/KaaS-demo/internal/kube/kubectl"
 	"github.com/Daniel-Vaz/KaaS-demo/internal/kubeconfig"
@@ -67,15 +67,8 @@ func (a *Agent) Serve(ctx context.Context, addr string) error {
 	mux.HandleFunc("/http-proxy/", a.handleHTTPProxy)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	srv := &http.Server{Addr: addr, Handler: mux}
-	go func() {
-		<-ctx.Done()
-		_ = srv.Shutdown(context.Background())
-	}()
 	a.log.Info("shell exec agent listening", "addr", addr, "auth", a.token != "")
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
+	return httpserve.Run(ctx, srv)
 }
 
 func (a *Agent) handleExec(w http.ResponseWriter, r *http.Request) {

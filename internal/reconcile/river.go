@@ -13,7 +13,9 @@ package reconcile
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -26,6 +28,21 @@ import (
 	"github.com/Daniel-Vaz/KaaS-demo/internal/domain"
 	"github.com/Daniel-Vaz/KaaS-demo/internal/store"
 	"github.com/Daniel-Vaz/KaaS-demo/internal/store/postgres"
+)
+
+// A stopping worker gives its work back instead of dying with it. A step in flight gets stopGrace to
+// finish by itself; one still running then is interrupted, and its job goes straight back on the queue
+// for the next worker. stopLimit bounds the whole shutdown and has to stay under the container's own
+// stop timeout (120s in deploy/compose.real.yaml and the Helm chart): past that the process is killed
+// with its jobs still marked running, and since a cluster has at most one job, nothing else can touch
+// those clusters until River rescues them.
+const (
+	stopGrace = 60 * time.Second
+	stopLimit = 110 * time.Second
+	// rescueSlack is how far past the job timeout a running job must be before River concludes that
+	// its worker died. No live step gets that old, because the timeout ends it, so this only has to
+	// cover a tool winding down. It is what a crash or a power cut costs; River's default is an hour.
+	rescueSlack = 5 * time.Minute
 )
 
 // ReconcileArgs is a durable work item: "advance this cluster one step toward desired state."
@@ -49,7 +66,18 @@ func (w *reconcileWorker) Work(ctx context.Context, job *river.Job[ReconcileArgs
 		return err
 	}
 	// Advance one phase. Any error bubbles up so River retries with backoff.
-	return w.rec.reconcileOne(ctx, c)
+	return handBack(ctx, w.rec.reconcileOne(ctx, c))
+}
+
+// handBack marks an error as "this worker was stopping" when that is why the step failed, so River
+// returns the job to the queue at once instead of counting a failure and backing off. The tool that was
+// running only reports being interrupted, so the reason has to come from the context. A step that hit
+// the job timeout is a different case and stays an ordinary failure.
+func handBack(ctx context.Context, err error) error {
+	if err == nil || !errors.Is(ctx.Err(), context.Canceled) {
+		return err
+	}
+	return fmt.Errorf("%w by a stopping worker: %w", context.Canceled, err)
 }
 
 // River is the durable-queue orchestrator.
@@ -59,10 +87,17 @@ type River struct {
 	rec      *Reconciler
 	interval time.Duration
 	log      *slog.Logger
+
+	cancel context.CancelFunc // ends the loops below; set by Start
+	loops  sync.WaitGroup     // the enqueue and leader loops
 }
 
 // NewRiver runs River's own migrations, registers the worker, and builds the client.
 func NewRiver(ctx context.Context, pool *pgxpool.Pool, rec *Reconciler, log *slog.Logger, jobTimeout time.Duration) (*River, error) {
+	return newRiver(ctx, pool, rec, log, jobTimeout, stopGrace)
+}
+
+func newRiver(ctx context.Context, pool *pgxpool.Pool, rec *Reconciler, log *slog.Logger, jobTimeout, grace time.Duration) (*River, error) {
 	migrator, err := rivermigrate.New(riverpgxv5.New(pool), nil)
 	if err != nil {
 		return nil, err
@@ -85,11 +120,12 @@ func NewRiver(ctx context.Context, pool *pgxpool.Pool, rec *Reconciler, log *slo
 		// and add-ons with `helm --wait` (each up to 5m), and EnsureNodes uploads the cluster's base
 		// image over the libvirt connection, which is a multi-GB transfer over an SSH tunnel when
 		// KAAS_KVM_HOST is remote (KAAS_RECONCILE_JOB_TIMEOUT below exists because of exactly that -
-		// see docs/networking.md#remote-kvm-hosts). River's default job timeout would otherwise
-		// SIGKILL the reconcile mid-step - mid-Helm leaves the release stuck in "pending-install" (a
-		// permanent "another operation in progress" loop); mid-upload just restarts the upload from
-		// zero on retry, which never converges if the timeout is shorter than the transfer takes.
-		JobTimeout: jobTimeout,
+		// see docs/networking.md#remote-kvm-hosts). River's default job timeout would otherwise cut the
+		// reconcile short mid-step - an upload just restarts from zero on retry, which never converges
+		// if the timeout is shorter than the transfer takes.
+		JobTimeout:           jobTimeout,
+		RescueStuckJobsAfter: jobTimeout + rescueSlack,
+		SoftStopTimeout:      grace,
 	})
 	if err != nil {
 		return nil, err
@@ -109,11 +145,13 @@ func NewRiver(ctx context.Context, pool *pgxpool.Pool, rec *Reconciler, log *slo
 //     run `tofu destroy` concurrently against one workspace. So they run only in the replica
 //     holding the leader lease (see leaderLoop); the rest stand by, ready to take over.
 func (o *River) Start(ctx context.Context) error {
+	ctx, o.cancel = context.WithCancel(ctx)
 	if err := o.client.Start(ctx); err != nil {
+		o.cancel()
 		return err
 	}
-	go o.enqueueLoop(ctx)
-	go o.leaderLoop(ctx)
+	o.loops.Go(func() { o.enqueueLoop(ctx) })
+	o.loops.Go(func() { o.leaderLoop(ctx) })
 	o.log.Info("river reconciler started")
 	return nil
 }
@@ -165,8 +203,31 @@ func (o *River) healthLoop(ctx context.Context) {
 	}
 }
 
-// Stop drains in-flight jobs.
-func (o *River) Stop() { _ = o.client.Stop(context.Background()) }
+// Stop takes this worker out of service without stranding its work: it fetches no more jobs, sees the
+// running ones finish or go back on the queue, and waits for the leader's loops, whose orphan sweep may
+// be halfway through a `tofu destroy`. A no-op when Start was never called (the API process, which only
+// shares the store).
+func (o *River) Stop() {
+	if o.cancel == nil {
+		return
+	}
+	o.cancel()
+	ctx, done := context.WithTimeout(context.Background(), stopLimit)
+	defer done()
+	if err := o.client.Stop(ctx); err != nil {
+		o.log.Error("river: stopping with a job still running - its cluster waits until the job is rescued", "err", err)
+	}
+	idle := make(chan struct{})
+	go func() {
+		o.loops.Wait()
+		close(idle)
+	}()
+	select {
+	case <-idle:
+	case <-ctx.Done():
+		o.log.Error("river: stopping with a leader loop still running")
+	}
+}
 
 func (o *River) enqueueLoop(ctx context.Context) {
 	t := time.NewTicker(o.interval)

@@ -132,8 +132,11 @@ generated file and carries its own policy — the same two host settings cover i
 
 The container to care about is the **worker**: it holds the reconcile loop, and while it is down the
 portal keeps serving as if nothing were wrong while no phase advances, no node is repaired and no etcd
-snapshot is taken. Restarting it is safe — every reconcile step is idempotent and River redelivers the
-in-flight job.
+snapshot is taken. Restarting it is safe — every reconcile step is idempotent, and a worker that is
+asked to stop finishes the steps in flight or puts them back on the queue for the next one. That can
+take up to two minutes, which is what its `stop_grace_period` allows for. A worker that is killed
+outright (a crash, a power cut) cannot hand anything back: the clusters it was working on wait until its
+jobs are declared dead, five minutes after `KAAS_RECONCILE_JOB_TIMEOUT`.
 
 ### 4. Tear down
 

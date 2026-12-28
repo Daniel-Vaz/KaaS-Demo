@@ -182,7 +182,8 @@ The wasm build is worth running by hand if you touched anything near the exec ag
 PTY: four packages have build-tagged `js/wasm` counterparts that an ordinary `go build` never
 exercises.
 
-Real-libvirt regression tests are gated behind `KAAS_TEST_LIBVIRT=1` and skipped by default.
+Real-libvirt regression tests are gated behind `KAAS_TEST_LIBVIRT=1` and skipped by default. So are the
+two that need a throwaway Postgres: point `KAAS_TEST_DATABASE_URL` at one (CI does).
 
 ## Commit messages
 

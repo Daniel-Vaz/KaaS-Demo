@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"syscall"
 
 	"github.com/Daniel-Vaz/KaaS-demo/internal/kube/kubectl"
 	"github.com/Daniel-Vaz/KaaS-demo/internal/kvmhost"
@@ -49,7 +50,7 @@ func main() {
 	kubeExec := kubectl.NewLocalExecer(getenv("KAAS_KUBECTL_BIN", "kubectl"), workDir, kubeProxyURL)
 	ag := agent.New(token, runner, kubeExec, kubeProxyURL, log)
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	log.Info("shell-agent sandbox starting", "addr", addr, "work_dir", workDir, "auth", token != "", "kube_proxy", kubeProxyURL)

@@ -66,9 +66,12 @@ services:
     network_mode: host
     # The one whose absence is silent: the API keeps serving and the portal keeps rendering, while
     # nothing converges behind it (see the note at the top of compose.yaml). Restarting is safe by
-    # construction - every reconcile step is idempotent and River redelivers whatever job was in
-    # flight, which is the same contract that makes a crashed worker recoverable at all.
+    # construction - every reconcile step is idempotent, and a stopping worker finishes the steps in
+    # flight or puts them back on the queue. That takes up to 110s (stopLimit in
+    # internal/reconcile/river.go), so the default 10s would kill it halfway and leave those clusters
+    # untouched until River gives the worker up for dead.
     restart: unless-stopped
+    stop_grace_period: 2m
     environment:
       - DATABASE_URL=postgres://kaas:kaas@localhost:5432/kaas?sslmode=disable
       - KAAS_MIGRATIONS_DIR=/migrations
@@ -239,7 +242,7 @@ services:
       # Sized for the SLOWEST step a reconcile phase can take. Locally that's a `helm --wait`
       # install (~5m); with a remote KVM host it can instead be EnsureNodes uploading the cluster's
       # base image over the KAAS_KVM_HOST tunnel, which is minutes-to-an-hour on a slow link. Too
-      # short and the job is SIGKILLed and retried before the upload ever finishes - forever. Bump
+      # short and the step is cut off and retried before the upload ever finishes - forever. Bump
       # this in .env if your link to the hypervisor is slow (see docs/networking.md#remote-kvm-hosts).
       - KAAS_RECONCILE_JOB_TIMEOUT=${KAAS_RECONCILE_JOB_TIMEOUT:-15m}
       # Automatic etcd maintenance. Worker-only: the API neither runs the reconcile loop nor invokes

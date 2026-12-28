@@ -1130,7 +1130,15 @@ Four rules keep it correct, and **new code must not break them**:
 
 - **Reconcile work is claimed, not assigned.** River's job uniqueness is on `ClusterID` across the
   active states, so one job per cluster runs platform-wide however many workers exist. Any new
-  per-cluster background work belongs in the queue, not in a ticker.
+  per-cluster background work belongs in the queue, not in a ticker. The other side of that uniqueness
+  is that **a worker which dies holding a job locks its cluster**: nothing else may touch it until
+  River gives the job up for dead (`KAAS_RECONCILE_JOB_TIMEOUT` + 5m). So a worker told to stop - which
+  is every deploy - must hand its jobs back first (`River.Stop`, `handBack`): it lets a step finish for
+  60s, then *interrupts* its tool rather than killing it (`internal/procstream`), and has 110s in all.
+  Four things keep that true: every `main` listens for **SIGTERM** and not only Ctrl-C, tools are
+  started through `procstream`, whatever holds a database connection for good returns it before the pool
+  is closed (`events.Broker.Close`; the pool waits for it forever), and the container's stop timeout stays
+  above `stopLimit`.
 - **Singleton loops are leader-elected** (`internal/reconcile/leader.go`, a `pg_advisory_lock`
   lease). The GC/metrics/health sweeps are plain tickers and GC *destroys infra* - anything similar
   (a periodic sweep, a cron-ish job) must run under the leader lease, never once per replica.

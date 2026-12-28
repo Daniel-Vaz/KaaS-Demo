@@ -1,7 +1,8 @@
 # CI gate: everything `make build test vet`, `make helm-lint`, the OpenTofu `validate` and the
 # Ansible `--syntax-check` do locally, run on every push to main and every PR. Each language/tool
 # gets its own job so failures are isolated and the checks run in parallel. Nothing here needs a
-# hypervisor, a database or secrets - it is the fake/offline half of the build.
+# hypervisor or secrets - it is the fake/offline half of the build, plus a throwaway Postgres for the
+# two tests that need a real one.
 #
 # It is also `workflow_call`-able, and the release workflows call it: a release re-runs this exact
 # gate at the tagged commit before anything is published. That is deliberately a call rather than a
@@ -55,9 +56,18 @@ jobs:
             echo "::error::These files are not gofmt-clean:"; echo "$unformatted"
             exit 1
           fi
+      # A worker that is stopped mid-step must hand its clusters over to the next one and then exit, and
+      # only a real database can show that. The image is the one Compose deploys, so there is no second
+      # version to bump.
+      - name: Start Postgres for the shutdown tests
+        run: |
+          docker run -d -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD=ci \
+            "$(sed -n 's/^ *image: *\(.*\/postgres:.*\)$/\1/p' deploy/compose.yaml)"
       - run: go build ./...
       - run: go vet ./...
       - run: go test ./...
+        env:
+          KAAS_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
       # The browser demo (cmd/demo-wasm) compiles the whole control plane for js/wasm, which four
       # packages cannot do unaided: the three exec-agent proxies (a browser WebSocket handshake takes
       # no headers) and internal/shell/pty (no OS pseudo-terminal). Each has a build-tagged js

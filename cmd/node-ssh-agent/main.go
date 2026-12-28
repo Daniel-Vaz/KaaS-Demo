@@ -24,6 +24,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"syscall"
 
 	"github.com/Daniel-Vaz/KaaS-demo/internal/kvmhost"
 	"github.com/Daniel-Vaz/KaaS-demo/internal/nodessh/agent"
@@ -59,7 +60,7 @@ func main() {
 	runner := sshpty.New(getenv("KAAS_SSH_BIN", "ssh"), sshUser, keyFile, kvm.ProxyCommand(), workDir, log)
 	ag := agent.New(token, runner, log)
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	log.Info("node-ssh-agent sandbox starting", "addr", addr, "work_dir", workDir, "auth", token != "",
