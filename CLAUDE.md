@@ -779,7 +779,8 @@ Bring-up ordering is load-bearing too: `mountNodeDisks` runs in **`PhaseWorkersR
 `PhaseInstallingAddons`, because Longhorn claims `/var/lib/longhorn` the moment it installs - if that
 path were still the root disk, the cluster's storage would silently land there and the real disk would
 never be used. The golden image already carries Longhorn's prerequisites (`open-iscsi`, `nfs-common`,
-`cryptsetup`, `iscsi_tcp`; see the `common` role).
+`cryptsetup`, `iscsi_tcp`; see the `longhorn_prereqs` role) - but not the 2 GiB of hugepages per node
+that its V2 engine wants, because the catalog leaves V2 off and the reservation starves small nodes.
 
 Longhorn's own console is proxied on the **Storage page** as a fourth `tunnel.App`
 (`Surface: SurfaceStorage`). It is **write-scoped** like Alertmanager and more sharply - longhorn-ui

@@ -3,7 +3,7 @@
 # no-op on a golden image where these are pre-baked. Ubuntu-focused.
 #
 # The catalog's longhorn add-on also needs node-level prerequisites (iscsi/nfs/crypto tooling, its
-# data engine kernel modules, hugepages) - those used to live here but are now baked into the golden
+# data engine kernel modules) - those used to live here but are now baked into the golden
 # image ONLY, by the `longhorn_prereqs` role in ansible/playbooks/golden-image.yml. Keeping them off
 # the provisioning path (bootstrap/join/restore all run THIS role) is what makes cluster-create
 # faster. See ansible/roles/longhorn_prereqs.
