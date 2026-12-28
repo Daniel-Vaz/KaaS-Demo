@@ -410,8 +410,8 @@ type Cluster struct {
 
 	// GatewayWired records that the cluster's default MetalLB pool + Envoy Gateway CRs have already
 	// been applied (see reconcileGatewayWiring). The wiring is an idempotent `kubectl apply` but not
-	// free, so this marker lets the reconciler skip it once done. Unlike MonitoringWired nothing
-	// clears it: the CRs live in etcd, so a CNI/OS upgrade or node roll does not undo them.
+	// free, so this marker lets the reconciler skip it once done. The CRs live in etcd, so a CNI/OS
+	// upgrade or node roll does not undo them; only an add-on coming back does (see RewireAddon).
 	GatewayWired bool `json:"gateway_wired,omitempty"`
 
 	// DNSWired records that the cluster's apps wildcard has been published (see reconcileDNSWiring).
@@ -422,9 +422,10 @@ type Cluster struct {
 	// VaultWired records that the cluster's Vault path + policies + the External-Secrets JWT auth role
 	// have been provisioned, and the in-cluster ClusterSecretStore applied (see reconcileVaultWiring).
 	// Like GatewayWired/DNSWired it guards work decided once - the cluster's KV subtree
-	// (kaas/clusters/<id>/*) and its two read/write policies do not move - so a bool latch is right and
-	// nothing clears it; it is dropped on delete when releaseVault tears the path down (before the
-	// infrastructure, like releaseDNS). The per-USER/GROUP access bindings are NOT gated by this marker:
+	// (kaas/clusters/<id>/*) and its two read/write policies do not move - so a bool latch is right. It
+	// is cleared when external-secrets comes back onto the cluster (see RewireAddon), and dropped on
+	// delete when releaseVault tears the path down (before the infrastructure, like releaseDNS). The
+	// per-USER/GROUP access bindings are NOT gated by this marker:
 	// they change as memberships change and are converged separately by the leader-elected
 	// vault.Manager.SyncAccess sweep.
 	VaultWired bool `json:"vault_wired,omitempty"`
@@ -743,6 +744,28 @@ func (c *Cluster) ControlPlaneCount() int {
 		return c.ControlPlanes
 	}
 	return Sizes[c.Size].ControlPlanes
+}
+
+// RewireAddon clears the markers of the platform wiring that depends on an add-on, so the reconciler
+// applies that wiring again once the add-on is installed. It is called when an add-on comes onto a
+// cluster that already exists, because the markers may then claim something that is no longer there:
+//
+//   - the MetalLB chart owns its CRDs, so uninstalling it deletes every object of its kinds, including
+//     the address pool the platform had applied. External Secrets does the same to its
+//     ClusterSecretStore where it was installed before the catalog told Helm to keep its CRDs;
+//   - a reinstalled Longhorn has forgotten the extra disks registered with the old one;
+//   - a cert-manager added late has never had the HTTPS half of the gateway wired at all.
+//
+// An upgrade does not come through here: it replaces the charts in place and loses none of this.
+func (c *Cluster) RewireAddon(name string) {
+	switch name {
+	case "metallb", "envoy-gateway", "cert-manager":
+		c.GatewayWired = false
+	case "external-secrets":
+		c.VaultWired = false
+	case "longhorn":
+		c.StorageWired = ""
+	}
 }
 
 // HA reports whether this cluster runs a highly-available (multi-node) control plane.

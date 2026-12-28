@@ -1414,6 +1414,9 @@ func (a *App) applyCustomAddonSelection(actor *domain.User, c *domain.Cluster, r
 // leaving every other add-on untouched. order gives the deterministic append order for additions.
 // A governed add-on in `want` is kept (a pending removal is cancelled); one not in `want` is marked
 // "removing"; a wanted name not yet present is appended from `want`. Returns whether anything changed.
+//
+// Every add-on that comes (back) onto the cluster also gets its platform wiring redone: see
+// domain.Cluster.RewireAddon.
 func reconcileAddonSet(c *domain.Cluster, want map[string]domain.Addon, order []string, governs func(domain.Addon) bool) bool {
 	changed := false
 	next := make([]domain.Addon, 0, len(c.Addons)+len(want))
@@ -1427,6 +1430,7 @@ func reconcileAddonSet(c *domain.Cluster, want map[string]domain.Addon, order []
 			seen[ad.Name] = true
 			if ad.Phase == "removing" { // re-adding cancels a pending removal
 				ad.Phase = "pending"
+				c.RewireAddon(ad.Name)
 				changed = true
 			}
 			next = append(next, ad)
@@ -1441,6 +1445,7 @@ func reconcileAddonSet(c *domain.Cluster, want map[string]domain.Addon, order []
 	for _, name := range order { // additions, in request order
 		if !seen[name] {
 			next = append(next, want[name])
+			c.RewireAddon(name)
 			seen[name] = true
 			changed = true
 		}

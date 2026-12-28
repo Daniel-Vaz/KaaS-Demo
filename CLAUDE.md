@@ -410,8 +410,11 @@ address is set, and applies (idempotent `kubectl apply` on `control_plane[0]`) a
 
 - **The reserved IP is per-cluster, not per-node**, so it stays reserved (never recomputed) across pool
   edits - `admitSharedNetwork`/`scaleSharedStaticIPs` keep it in the `used` set alongside the VIP.
-- **The `GatewayWired` marker gates re-runs**, like `MonitoringWired` - but nothing clears it, because
-  the CRs live in etcd and a CNI/OS upgrade or node roll doesn't undo them.
+- **The `GatewayWired` marker gates re-runs**, like `MonitoringWired` - but no upgrade clears it, because
+  the CRs live in etcd and a CNI/OS upgrade or node roll doesn't undo them. What does undo them is one
+  of these add-ons being removed: the MetalLB chart owns its CRDs, so uninstalling it deletes the pool.
+  So **adding an add-on back clears the markers that depend on it** (`domain.Cluster.RewireAddon`: this
+  one, `VaultWired` and `StorageWired`), at the moment the app puts it on the cluster.
 - **The wiring gates on both add-ons being installed**, so a user who deselects `metallb`/`envoy-gateway`
   at create gets no pool/Gateway (the reservation is harmless).
 - **The same one-shot pass also wires HTTPS** (below), so it additionally holds on `cert-manager` being
@@ -527,7 +530,10 @@ Two responsibilities, split the same way the loop splits per-cluster from single
 
 - **Per-cluster lifecycle** (`EnsureCluster`/`ReleaseCluster`) is reconcile-loop work, gated by
   `Cluster.VaultWired` and running once `external-secrets` is installed (`reconcileVaultWiring`,
-  `vaultWiringReady`) - exactly like `reconcileDNSWiring`/`DNSWired`. Nothing clears the marker; the
+  `vaultWiringReady`) - exactly like `reconcileDNSWiring`/`DNSWired`. Only re-adding `external-secrets`
+  clears the marker (`Cluster.RewireAddon`, see *Default gateway*). The add-on's chart is told to keep
+  its CRDs when it is uninstalled: they carry the tenant's `ExternalSecret`s, whose finalizers nothing
+  could clear once the operator is gone, so deleting them hung the uninstall. The
   path is dropped by `releaseVault`, which runs in `PhaseDeleting` **before** `DestroyCluster` (same
   release-before-destroy ordering, and the same reason, as `releaseDNS`). A cluster's secret **data**
   is only ever deleted by `releaseVault`, never by a wiring re-run.
@@ -564,7 +570,7 @@ entrypoint initialises on first boot and unseals on every boot, then mints a tok
 **durable** one. It used to be `server -dev`, which is where a load-bearing invariant came from:
 **Vault's state must outlive its container, because `VaultWired` latches.** Dev mode's storage is
 in-memory, so a restart destroyed the mount and every policy while Postgres went on believing the work
-was done - nothing clears the marker, so `reconcileVaultWiring` never re-ran `EnsureCluster`, and
+was done - nothing in Vault clears the marker, so `reconcileVaultWiring` never re-ran `EnsureCluster`, and
 `EnsurePlatform` is logged-not-fatal and runs only at leader startup. The single visible symptom was a
 "View in Vault" token Vault **accepted** and which granted nothing (Vault issues a token naming a
 policy it does not have). `MintUserToken` now refuses that rather than minting it, and the worker

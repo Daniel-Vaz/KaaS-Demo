@@ -351,9 +351,9 @@ func gatewayWiringReady(c *domain.Cluster) bool {
 // default_gateway ansible role). Called right after reconcileAddons, so on a fresh bring-up the
 // add-ons install and the gateway is wired in the same run to Ready.
 //
-// Idempotent (`kubectl apply`) but not free, so the GatewayWired marker skips it once done. Unlike
-// MonitoringWired nothing clears the marker: the CRs live in etcd, so a CNI/OS upgrade or a node roll
-// does not undo them.
+// Idempotent (`kubectl apply`) but not free, so the GatewayWired marker skips it once done. The CRs
+// live in etcd, so unlike the monitoring wiring a CNI/OS upgrade or a node roll does not undo them;
+// what does is one of these add-ons being removed and added back (domain.Cluster.RewireAddon).
 func (r *Reconciler) reconcileGatewayWiring(ctx context.Context, c *domain.Cluster) error {
 	if !gatewayWiringReady(c) || c.GatewayWired {
 		return nil

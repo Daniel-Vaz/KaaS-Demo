@@ -193,9 +193,10 @@ services:
   #
   # It used to run `server -dev`, whose storage is in-memory. That made every restart of this container
   # silently destroy the `kaas` mount and every policy the platform had written, while Postgres went on
-  # believing the work was done: Cluster.VaultWired latches and nothing clears it, so reconcileVaultWiring
-  # never re-ran EnsureCluster, and EnsurePlatform only runs at leader startup. The user-visible symptom
-  # was a "View in Vault" handoff whose token Vault accepted and which granted nothing.
+  # believing the work was done: Cluster.VaultWired latches and nothing in Vault clears it, so
+  # reconcileVaultWiring never re-ran EnsureCluster, and EnsurePlatform only runs at leader startup. The
+  # user-visible symptom was a "View in Vault" handoff whose token Vault accepted and which granted
+  # nothing.
   #
   # The platform creates its own `kaas` KV mount and per-cluster paths/policies on top. On the kaas
   # network as `vault:8200`; the UI is published on the host by compose.ports.yaml.

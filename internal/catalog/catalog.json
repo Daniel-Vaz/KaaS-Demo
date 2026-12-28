@@ -211,6 +211,7 @@
       "values": {
         "installCRDs": "true",
         "serviceMonitor.enabled": "true"
+        "crds.annotations.helm\\.sh/resource-policy": "keep",
       }
     },
     {

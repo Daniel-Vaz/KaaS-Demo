@@ -200,6 +200,23 @@ func TestMonitoringStackStaysRemovable(t *testing.T) {
 	t.Fatal("kube-prometheus-stack is not in the shipped bundle")
 }
 
+// TestExternalSecretsKeepsItsCRDs: a chart that templates its CRDs deletes them on uninstall, and with
+// them every ExternalSecret on the cluster. Each of those has a finalizer that only the operator can
+// clear, and the operator is going away in the same uninstall - so removing the add-on hangs.
+func TestExternalSecretsKeepsItsCRDs(t *testing.T) {
+	_, _, rb := shipped(t)
+	const policy = `crds.annotations.helm\.sh/resource-policy`
+	for _, a := range rb.Addons {
+		if a.Name == "external-secrets" {
+			if got := a.Values[policy]; got != "keep" {
+				t.Fatalf("%s = %q, want \"keep\"", policy, got)
+			}
+			return
+		}
+	}
+	t.Fatal("external-secrets is not in the shipped bundle")
+}
+
 // TestResolveAddonOrdering checks that SortAddons/Resolve order by (Priority, Name) regardless of the
 // order add-ons appear in the bundle map (Go map iteration is randomized).
 func TestResolveAddonOrdering(t *testing.T) {
