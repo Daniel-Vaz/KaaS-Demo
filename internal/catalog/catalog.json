@@ -27,6 +27,7 @@
       "namespace": "monitoring-system",
       "priority": -100,
       "timeout": "12m",
+      "updateCRDs": true,
       "establishCRDs": [
         "servicemonitors.monitoring.coreos.com",
         "podmonitors.monitoring.coreos.com",
@@ -73,6 +74,7 @@
       "namespace": "trivy-system",
       "timeout": "8m",
       "values": {
+      "updateCRDs": true,
         "trivy.ignoreUnfixed": "false",
         "trivy.resources.requests.cpu": "50m",
         "trivy.resources.requests.memory": "100Mi",
@@ -116,6 +118,7 @@
       "priority": -5,
       "timeout": "8m",
       "establishCRDs": [
+      "updateCRDs": true,
         "gatewayclasses.gateway.networking.k8s.io",
         "gateways.gateway.networking.k8s.io"
       ]
@@ -258,6 +261,7 @@
       "namespace": "externaldns-system",
       "values": {
         "provider.name": "inmemory",
+      "updateCRDs": true,
         "policy": "sync",
         "registry": "txt",
         "txtOwnerId": "kaas-{{.ClusterID}}",

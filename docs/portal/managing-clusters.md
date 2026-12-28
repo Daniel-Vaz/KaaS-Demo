@@ -123,7 +123,8 @@ changed component to the right strategy:
 - **Kubernetes minor change** → in-place `kubeadm` upgrade (the VMs are kept).
 - **OS change** → rolling node replacement, one node at a time - HA keeps etcd quorum; a single control
   plane is rebuilt from a backup onto the same IP, with a brief outage.
-- **CNI / add-on version change** → `helm upgrade`.
+- **CNI / add-on version change** → `helm upgrade`, with the custom resource types an add-on brings
+  updated first.
 
 Promotion charges no extra quota (the node count is unchanged), and progress is visible in the event
 log. It requires the target's golden images to be built - see [Golden images](../deploy/golden-images.md).

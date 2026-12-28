@@ -77,6 +77,12 @@ type Addon struct {
 	// here so the helm manager blocks until they are served before the next add-on installs. See
 	// internal/addons/helm.awaitCRDsEstablished.
 	EstablishCRDs []string `json:"establishCRDs,omitempty"`
+	// UpdateCRDs says that the chart keeps its CRDs in a crds/ directory. Helm creates those on first
+	// install and never touches them again, so without this an upgraded add-on runs against the CRDs of
+	// whichever version was installed first. Set it for every such chart (`helm show crds` prints them)
+	// unless a listed CRD belongs to another add-on: the command includes disabled sub-charts, and
+	// openebs lists the monitoring stack's that way. See internal/addons/helm.updateCRDs.
+	UpdateCRDs bool `json:"updateCRDs,omitempty"`
 }
 
 // Bundle is a named, coherent release: one OS + one Kubernetes + one CNI + pinned add-on

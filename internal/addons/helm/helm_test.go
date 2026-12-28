@@ -1,7 +1,13 @@
 package helm
 
 import (
+	"context"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/Daniel-Vaz/KaaS-demo/internal/catalog"
@@ -168,5 +174,63 @@ func TestHelmArgsNoValues(t *testing.T) {
 		if a == "--set" {
 			t.Fatalf("unexpected --set in %v", got)
 		}
+	}
+}
+
+// TestCRDsAreUpdatedBeforeTheChart drives Install with stand-ins for helm and kubectl. The CRDs have to
+// be at the new version before the new controller starts, and only ever come from an add-on the catalog
+// marks for it: not from one whose list includes another add-on's CRDs, and never from a tenant's chart.
+// (The stand-in has no CRDs for external-dns, which is not an error.)
+func TestCRDsAreUpdatedBeforeTheChart(t *testing.T) {
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	stub := func(name, script string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	cat, err := catalog.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(Config{
+		Bin: stub("helm", `case "$1 $2" in
+"show crds") echo "helm show crds $3" >>`+calls+`; [ "$3" = external-dns ] || echo "the CRDs" ;;
+"upgrade "*) echo "helm upgrade" >>`+calls+` ;;
+esac`),
+		KubectlBin: stub("kubectl", `case "$1" in
+apply) echo "kubectl apply $(cat)" >>`+calls+`; echo customresourcedefinition.apiextensions.k8s.io/things.example.com ;;
+wait) echo "kubectl wait" >>`+calls+` ;;
+esac`),
+		Catalog: cat, WorkDir: dir, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", dir) // the discovery cache Install clears lives there
+
+	for _, tc := range []struct {
+		addon domain.Addon
+		want  []string
+	}{
+		{domain.Addon{Name: "trivy-operator", Version: "1"},
+			[]string{"helm show crds trivy-operator", "kubectl apply the CRDs", "kubectl wait", "helm upgrade"}},
+		{domain.Addon{Name: "external-dns", Version: "1"}, []string{"helm show crds external-dns", "helm upgrade"}},
+		{domain.Addon{Name: "openebs", Version: "1"}, []string{"helm upgrade"}},
+		{domain.Addon{Name: "mine", Version: "1", CatalogID: "cc-1", Chart: "mine", Repo: "https://example.com"},
+			[]string{"helm upgrade"}},
+	} {
+		t.Run(tc.addon.Name, func(t *testing.T) {
+			_ = os.Remove(calls)
+			if err := m.Install(context.Background(), &domain.Cluster{ID: "c1"}, tc.addon, []byte("kubeconfig")); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := os.ReadFile(calls)
+			if lines := strings.Split(strings.TrimSpace(string(got)), "\n"); !reflect.DeepEqual(lines, tc.want) {
+				t.Errorf("ran %q, want %q", lines, tc.want)
+			}
+		})
 	}
 }

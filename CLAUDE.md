@@ -73,7 +73,10 @@ act** - a repairer without those is a cluster shredder.
   *forms* the cluster).
 - **Add-ons:** Helm 4, driven from the catalog-as-data. `--server-side=false` is load-bearing
   (`helmArgs`): server-side apply, Helm 4's default for a new release, fails on the CRDs an
-  uninstalled chart leaves behind, so an add-on could be removed but never added back.
+  uninstalled chart leaves behind, so an add-on could be removed but never added back. Helm also never
+  *updates* the CRDs in a chart's `crds/` directory, so the catalog marks those charts
+  (`updateCRDs`) and the Helm manager applies their CRDs before every install - or an upgraded Envoy Gateway
+  meets the old Gateway API and quietly stops serving `TCPRoute`s and `UDPRoute`s.
 - **Secret store:** a central HashiCorp Vault (`internal/vault`, real impl `internal/vault/hcvault`)
   gives each cluster its own KV subtree and policies mirroring the portal's read/write model; the
   bundled **external-secrets** add-on consumes it in-cluster, and the portal's Secrets page surfaces it.
