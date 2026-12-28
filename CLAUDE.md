@@ -1119,6 +1119,11 @@ Where they differ, and what is load-bearing:
   the plan it checked: one that would replace an `InService` node's VM or root disk, or re-create an
   extra disk, is refused before anything is touched (`checkPlan`). The point above is why it should never
   fire; this is what makes the next way of getting that wrong a failed step instead of a lost cluster.
+- **An interrupted apply is cleaned up after, not retried into.** The libvirt provider records a domain
+  only once it has an address and an imported image only once it is uploaded. Cut short in between, the
+  object exists, OpenTofu does not know it, and every later apply fails on "already exists".
+  `removeLeftovers` removes exactly those, telling them from a live cluster's by what the state DOES hold
+  (a node's root disk but not its domain) - a workspace that lost its state is left alone.
 - **Extra disks (`NodeDisk`).** Stable device identity comes from a platform-minted `WWN` on KVM
   (pinned on the virtual disk) and Proxmox (set as the disk **serial** → `/dev/disk/by-id/scsi-…`),
   both known up front; vSphere reads back the VMDK UUID (`DeviceID`). One `node_disks` Ansible role

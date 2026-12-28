@@ -62,6 +62,12 @@ func (s State) Instances(typ, name string) map[string]json.RawMessage {
 	return out
 }
 
+// Has reports whether the state holds one instance of a managed resource.
+func (s State) Has(typ, name, key string) bool {
+	_, ok := s.Instances(typ, name)[key]
+	return ok
+}
+
 // nodeImages is the golden image each VM was cloned from, from the module's terraform_data.node_image.
 func (s State) nodeImages() map[string]string {
 	out := map[string]string{}

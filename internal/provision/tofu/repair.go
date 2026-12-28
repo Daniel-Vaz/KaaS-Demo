@@ -88,6 +88,13 @@ func (p *Provisioner) ReplaceNode(ctx context.Context, clusterID, vmName string)
 		fmt.Sprintf("libvirt_cloudinit_disk.node[%q]", vmName),
 		fmt.Sprintf("libvirt_volume.cloudinit[%q]", vmName),
 	}
+	st, err := p.run.State(ws)
+	if err != nil {
+		return fmt.Errorf("tofu: %w", err)
+	}
+	if err := p.removeLeftovers(ctx, clusterID, st); err != nil {
+		return fmt.Errorf("tofu: %w", err)
+	}
 	// Same ordering contract as EnsureNodes, and it bites harder here: apply is about to destroy this
 	// domain, and a domain destroyed while an extra disk is attached leaves tofu holding a volume
 	// reference it can no longer resolve - which wedges every later refresh, including destroy. So

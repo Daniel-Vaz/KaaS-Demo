@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/Daniel-Vaz/KaaS-demo/internal/events"
+	"github.com/Daniel-Vaz/KaaS-demo/internal/procstream"
 	"github.com/Daniel-Vaz/KaaS-demo/internal/provision"
 	"github.com/Daniel-Vaz/KaaS-demo/internal/provision/tofurunner"
 )
@@ -125,6 +126,9 @@ func (p *Provisioner) EnsureNodes(ctx context.Context, clusterID string, netSpec
 	if err != nil {
 		return nil, fmt.Errorf("tofu: %w", err)
 	}
+	if err := p.removeLeftovers(ctx, clusterID, st); err != nil {
+		return nil, fmt.Errorf("tofu: %w", err)
+	}
 	images, err := p.images(clusterID, specs, st)
 	if err != nil {
 		return nil, fmt.Errorf("tofu: %w", err)
@@ -159,6 +163,15 @@ func (p *Provisioner) EnsureNodes(ctx context.Context, clusterID string, netSpec
 }
 
 func (p *Provisioner) DestroyCluster(ctx context.Context, clusterID string) error {
+	// `tofu destroy` removes only what it has a record of: anything else would be left behind for good,
+	// down to a VM still running without its disks.
+	st, err := p.run.State(p.run.Workspace(clusterID))
+	if err != nil {
+		return fmt.Errorf("tofu: %w", err)
+	}
+	if err := p.removeLeftovers(ctx, clusterID, st); err != nil {
+		return fmt.Errorf("tofu: %w", err)
+	}
 	// Extra disks are attached out of band and their volumes are owned by tofu (see disks.go). Detach
 	// every extra disk from every domain first, so tofu's destroy-time refresh never has to resolve a
 	// volume a prior removal already deleted - a dangling disk reference makes the refresh fail and
@@ -262,6 +275,82 @@ func clonedFrom(st tofurunner.State) (map[string]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// removeLeftovers removes what an interrupted apply created in libvirt without recording it.
+//
+// Two of the module's resources take minutes to create and are recorded only at the end: the golden
+// image being imported into the pool, and a domain, which counts as created once the VM has reported
+// its address. An apply cut short in between - a worker restarted, a VM too slow to boot - leaves the
+// object in libvirt and OpenTofu unaware of it, and every later apply then fails on "already exists":
+// the cluster could neither be finished nor fully deleted without someone at a virsh prompt.
+//
+// OpenTofu records resources in dependency order, which is what makes a leftover recognisable instead
+// of guessed at: the cluster's network is in the state while the image is not, or a node's root disk is
+// while its domain is not. A workspace that LOST its state has neither, and nothing is touched there -
+// those objects are the running cluster. Removing a domain never touches its disks.
+func (p *Provisioner) removeLeftovers(ctx context.Context, clusterID string, st tofurunner.State) error {
+	virsh := func(args ...string) error {
+		return procstream.Run(ctx, "", nil, p.run.EmitFor(clusterID), "virsh", append([]string{"-c", p.cfg.LibvirtURI}, args...)...)
+	}
+	var domains []string
+	for vm := range st.Instances("libvirt_volume", "node") {
+		if !st.Has("libvirt_domain", "node", vm) {
+			domains = append(domains, vm)
+		}
+	}
+	if len(domains) > 0 {
+		power, err := p.NodePower(ctx, clusterID)
+		if err != nil {
+			return err
+		}
+		for _, vm := range domains {
+			running, exists := power[vm]
+			if !exists {
+				continue
+			}
+			p.run.Emit(clusterID, "info", fmt.Sprintf("node %s: an earlier attempt was interrupted while this VM booted - removing it to create it properly", vm))
+			if running {
+				if err := virsh("destroy", clusterID+"-"+vm); err != nil {
+					return fmt.Errorf("stop half-created VM %s: %w", vm, err)
+				}
+			}
+			if err := virsh("undefine", clusterID+"-"+vm); err != nil {
+				return fmt.Errorf("remove half-created VM %s: %w", vm, err)
+			}
+		}
+	}
+
+	if p.cfg.Stager != nil || !st.Has("libvirt_network", "cluster", "") {
+		return nil // images are not imported per cluster here, or this is not the state of a live cluster
+	}
+	keep := map[string]bool{}
+	for _, resource := range []string{"base", "node"} {
+		vols, err := volumes(st, resource)
+		if err != nil {
+			return err
+		}
+		for _, v := range vols {
+			keep[v.Name] = true
+			keep[filepath.Base(v.BackingStore.Path)] = true
+		}
+	}
+	out, err := procstream.Capture(ctx, "", nil, silent, "virsh", "-c", p.cfg.LibvirtURI, "vol-list", p.cfg.Pool)
+	if err != nil {
+		return fmt.Errorf("list volumes in pool %s: %w", p.cfg.Pool, err)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		// " kaas1-base-41bcc932….qcow2   /var/lib/libvirt/images/kaas1-base-41bcc932….qcow2"
+		name, _, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if !strings.HasPrefix(name, clusterID+"-base-") || keep[name] {
+			continue
+		}
+		p.run.Emit(clusterID, "info", fmt.Sprintf("an earlier attempt was interrupted while importing a golden image - removing the partial copy %s", name))
+		if err := virsh("vol-delete", "--pool", p.cfg.Pool, name); err != nil {
+			return fmt.Errorf("remove partial image %s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 // vars renders the module's inputs. staged maps a LOCAL golden-image path to the path the same image
