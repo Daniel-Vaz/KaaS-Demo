@@ -8,6 +8,8 @@ import (
 
 	"github.com/Daniel-Vaz/KaaS-demo/internal/config"
 	"github.com/Daniel-Vaz/KaaS-demo/internal/domain"
+	"github.com/Daniel-Vaz/KaaS-demo/internal/events"
+	"github.com/Daniel-Vaz/KaaS-demo/internal/health"
 	"github.com/Daniel-Vaz/KaaS-demo/internal/store"
 )
 
@@ -317,6 +319,106 @@ func TestRepairStandsDownWhenApiServerIsUnreachable(t *testing.T) {
 	}
 	if n := c.RepairState().Unhealthy(); n != 0 {
 		t.Fatalf("recorded %d faults from an unobservable cluster", n)
+	}
+}
+
+// timeline records what the user is told.
+type timeline []string
+
+func (l *timeline) Emit(e events.Event) { *l = append(*l, e.Level+": "+e.Message) }
+
+func (l *timeline) count(text string) (n int) {
+	for _, line := range *l {
+		if strings.Contains(line, text) {
+			n++
+		}
+	}
+	return n
+}
+
+// TestRepairOutcomeIsNotGuessed: right after a repair the health snapshot is from before it, because the
+// health sweep skips a cluster that is being repaired. The platform used to read that as every fault
+// gone: it reported a node whose repair had just FAILED as recovered, and took down the alarm of one it
+// had given up on.
+func TestRepairOutcomeIsNotGuessed(t *testing.T) {
+	r, st := newTestReconciler(t)
+	log := &timeline{}
+	r.Cfg, r.Events = &repairCfg{restartErr: context.DeadlineExceeded}, log
+	r.RepairPolicy = reconcileRepairPolicy()
+	c := readyClusterWithWorkers(t, r, st, "rp9", 2)
+	worker := workerName(t, c)
+	since := time.Now().Add(-15 * time.Minute)
+	c.RepairState().Nodes = map[string]*domain.NodeRepairState{worker: {Fault: domain.FaultNotReady, UnhealthySince: &since}}
+
+	// observe runs one Ready tick against a snapshot of the given age.
+	observe := func(age time.Duration, notReady ...string) *domain.NodeRepairState {
+		t.Helper()
+		saveHealth(t, st, c, time.Now().Add(-age), notReady...)
+		c.RepairState().ObservedAt = time.Now().Add(-r.RepairPolicy.ObserveInterval)
+		if err := r.reconcileOne(context.Background(), c); err != nil {
+			t.Fatal(err)
+		}
+		return c.RepairState().Nodes[worker]
+	}
+	alarm := func() domain.HealthStatus { return health.RepairCheck(c, r.RepairPolicy).Status }
+
+	observe(0, worker) // decides on a kubelet restart
+	if err := r.reconcileOne(context.Background(), c); err != nil {
+		t.Fatal(err) // runs it, and it fails
+	}
+	if log.count("(restart-kubelet) failed") != 1 {
+		t.Fatalf("the repair was supposed to fail: %q", *log)
+	}
+	if got := observe(3*time.Minute, worker); got.Fault != domain.FaultNotReady || got.Attempts != 1 {
+		t.Fatalf("after an unseen moment the node reads %+v, want it still faulty after one attempt", got)
+	}
+	if n := log.count("recovered"); n != 0 {
+		t.Fatalf("reported a recovery nobody saw: %q", *log)
+	}
+
+	// The last attempt has been made, and did not help.
+	c.RepairState().Nodes[worker].Attempts = r.RepairPolicy.MaxAttempts
+	if observe(3*time.Minute, worker); log.count("needs a human") != 0 {
+		t.Fatalf("gave up before seeing whether the last attempt worked: %q", *log)
+	}
+	observe(0, worker)
+	observe(3*time.Minute, worker)
+	observe(0, worker)
+	if n := log.count("needs a human"); n != 1 || alarm() != domain.HealthUnhealthy {
+		t.Fatalf("announced giving up %d time(s) and the alarm reads %s, want once and unhealthy: %q", n, alarm(), *log)
+	}
+
+	// Somebody fixed it.
+	observe(0)
+	observe(0)
+	if n := log.count("recovered"); n != 1 || alarm() != domain.HealthHealthy {
+		t.Fatalf("reported %d recoveries and the alarm reads %s, want one and healthy: %q", n, alarm(), *log)
+	}
+}
+
+// TestNewFaultIsAnnouncedOnce: losing sight of a cluster stops the clock of a fault by moving its start,
+// and that must not make an old fault look like a new one.
+func TestNewFaultIsAnnouncedOnce(t *testing.T) {
+	r, st := newTestReconciler(t)
+	log := &timeline{}
+	r.Events, r.RepairPolicy = log, reconcileRepairPolicy()
+	c := readyClusterWithWorkers(t, r, st, "rp10", 2)
+	worker := workerName(t, c)
+	for i, age := range []time.Duration{0, 5 * time.Minute, 5 * time.Minute, 0} {
+		saveHealth(t, st, c, time.Now().Add(-age), worker)
+		if i > 0 {
+			// Shift everything recorded so far into the past by one interval.
+			rs := c.RepairState()
+			rs.ObservedAt = rs.ObservedAt.Add(-r.RepairPolicy.ObserveInterval)
+			since := rs.Nodes[worker].UnhealthySince.Add(-r.RepairPolicy.ObserveInterval)
+			rs.Nodes[worker].UnhealthySince = &since
+		}
+		if err := r.reconcileOne(context.Background(), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := log.count("node " + worker + " is notready"); n != 1 {
+		t.Fatalf("announced the fault %d times, want once: %q", n, *log)
 	}
 }
 

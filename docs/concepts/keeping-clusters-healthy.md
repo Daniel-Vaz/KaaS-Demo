@@ -48,7 +48,8 @@ when not to.** The refusal conditions are the load-bearing part:
 - **A cluster you cannot see is not a cluster that is broken.** If the API server is unreachable or the
   health snapshot is stale, every node reads NotReady, and the honest conclusion is "I can't see", not
   "rebuild everything" - so the platform stands down. The one exception is a VM the *hypervisor* itself
-  reports as off, which is corroboration from below.
+  reports as off, which is corroboration from below. Nor is it a cluster that has recovered: a fault
+  that was found stays open until the node can be seen again.
 - **Blast-radius caps**, per cluster and per fleet: past a threshold of unhealthy nodes (or unhealthy
   clusters), this is one shared cause wearing many masks, and repair stops rather than amplifying it.
 - **Quorum outranks the emergency**: never replace a control plane while another etcd member is

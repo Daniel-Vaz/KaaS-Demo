@@ -945,7 +945,10 @@ action, its own gate).
 - **A cluster you cannot see is not a cluster that is broken.** When the API server is unreachable -
   or the health snapshot is older than `HealthMaxAge` - every node reads NotReady, and the honest
   conclusion is *I cannot see*, not *rebuild everything*. Acting on the second reading is how a
-  platform destroys a healthy cluster during a network partition.
+  platform destroys a healthy cluster during a network partition. **Nor is it one that has recovered**:
+  a known fault stands, with its clock stopped, until something that can see the node says otherwise.
+  That is the state after most repairs rather than a corner case, because the health sweep skips a
+  cluster that is not Ready and the snapshot goes stale meanwhile.
 - **…with exactly one exception, and it is why the infrastructure layer is consulted at all.** A VM the
   *hypervisor* says is off is a fault observed **below** the layer that has gone quiet, from an
   independent source. That corroboration is what makes control-plane repair possible: on a
@@ -964,7 +967,8 @@ action, its own gate).
 - **Give up loudly.** `MaxAttempts` then `Suspended`, with exponential backoff between, and attempts
   **carried across a flap** so recovery is not an unlimited supply of fresh ones. A repair loop is
   worse than the fault: it burns host capacity and hides the real cause. Suspension raises the
-  `auto-repair` health check to unhealthy - self-healing has stopped and a human is needed.
+  `auto-repair` health check to unhealthy - self-healing has stopped and a human is needed. It is
+  decided by the first observation AFTER the last attempt, since only that knows whether it worked.
 - **The attempt is recorded BEFORE the work**, never after - the same ordering contract as
   drain-before-destroy. A counter that only advances on success never gives up. It is also why
   `Target`/`Action` are persisted rather than re-derived: the Ready tick decides and `PhaseRepairing`

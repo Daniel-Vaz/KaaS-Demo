@@ -311,10 +311,18 @@ func apiServerUnreachable(s *HealthSnapshot) bool {
 	return true
 }
 
-// MergeFaults folds a fresh set of observed faults into the cluster's durable repair state: it
-// stamps UnhealthySince on a newly faulty node, clears a recovered one, and drops nodes that no
-// longer exist. Pure, and the only writer of UnhealthySince.
-func MergeFaults(r *ClusterRepair, c *Cluster, faults map[string]NodeFault, p RepairPolicy, now time.Time) {
+// MergeFaults folds an observation, and what ObserveFaults made of it, into the cluster's durable
+// repair state: it stamps UnhealthySince on a newly faulty node, clears a recovered one, gives up on
+// one whose last attempt did not help, and drops nodes that no longer exist. Pure, and the only writer
+// of UnhealthySince and Suspended.
+//
+// A fault ends when something that can see the node says so, and not before. A cluster that cannot be
+// observed reports no faults either, and reading that as a recovery would tell the user a broken node
+// is fine, start every clock again and quietly lift a suspension. It is no rare state: the health sweep
+// skips a cluster that is being repaired, so the snapshot is out of date after every repair that takes
+// longer than HealthMaxAge.
+func MergeFaults(r *ClusterRepair, c *Cluster, obs RepairObservation, faults map[string]NodeFault, observable bool, p RepairPolicy) {
+	now := obs.Now
 	if r.Nodes == nil {
 		r.Nodes = map[string]*NodeRepairState{}
 	}
@@ -334,6 +342,14 @@ func MergeFaults(r *ClusterRepair, c *Cluster, faults map[string]NodeFault, p Re
 		fault, faulty := faults[vm]
 		st := r.State(vm)
 		switch {
+		case !faulty && !observable:
+			// Not seen. Everything stands, with the clock stopped: ReplaceAfter is about how long a node
+			// was SEEN to be broken, not about how long ago that was. That the hypervisor reports the VM
+			// running changes nothing, because a VM that runs is not yet a node that works.
+			if st.UnhealthySince != nil && !r.ObservedAt.IsZero() {
+				since := st.UnhealthySince.Add(now.Sub(r.ObservedAt))
+				st.UnhealthySince = &since
+			}
 		case !faulty && st.Fault == "":
 			// Healthy and was healthy. Let a stale RepairedAt age out so the flap window does not
 			// follow a node around forever.
@@ -352,6 +368,12 @@ func MergeFaults(r *ClusterRepair, c *Cluster, faults map[string]NodeFault, p Re
 			}
 		case st.Fault == fault && st.UnhealthySince != nil:
 			// Same fault continuing; leave the clock alone. This is the whole point of the type.
+			if st.Attempts >= p.MaxAttempts && !st.Suspended {
+				// Decided here rather than when the last attempt is recorded, because until the node has
+				// been seen again nobody knows that it did not work.
+				st.Suspended = true
+				st.Note = fmt.Sprintf("%s is still %s after %d repair attempt(s) - repair suspended, needs a human", vm, fault, st.Attempts)
+			}
 		default:
 			// A new episode, or the fault changed class (NotReady became VM-down). Reset the clock -
 			// but carry attempts forward when the node is flapping, so repeated short episodes
@@ -560,11 +582,6 @@ func (r *ClusterRepair) RecordAttempt(plan RepairPlan, p RepairPolicy, now time.
 	at := now
 	st.LastActionAt = &at
 	st.Note = fmt.Sprintf("%s (attempt %d/%d)", plan.Action, st.Attempts, p.MaxAttempts)
-	if st.Attempts >= p.MaxAttempts {
-		st.Suspended = true
-		st.Note = fmt.Sprintf("%s failed to fix %s after %d attempt(s) - repair suspended, needs a human",
-			plan.Action, plan.Target, st.Attempts)
-	}
 	r.Target, r.Action = plan.Target, plan.Action
 }
 

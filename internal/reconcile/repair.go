@@ -55,9 +55,9 @@ func (r *Reconciler) reconcileRepair(ctx context.Context, c *domain.Cluster) err
 
 	rs := c.RepairState()
 	faults, observable := domain.ObserveFaults(c, obs, r.RepairPolicy)
-	domain.MergeFaults(rs, c, faults, r.RepairPolicy, now)
+	domain.MergeFaults(rs, c, obs, faults, observable, r.RepairPolicy)
 	rs.ObservedAt = now
-	r.emitFaultChanges(c, rs)
+	r.emitFaultChanges(c, rs, faults)
 
 	plan, reason := r.RepairPolicy.Plan(c, obs, faults, observable)
 	if !plan.Act() {
@@ -79,15 +79,15 @@ func (r *Reconciler) reconcileRepair(ctx context.Context, c *domain.Cluster) err
 // emitFaultChanges puts fault transitions on the cluster's timeline - appearing, clearing, and being
 // given up on - and nothing else. A steady-state fault is not re-announced every observation
 // interval: the timeline is for changes, and a feed that repeats itself is one nobody reads.
-func (r *Reconciler) emitFaultChanges(c *domain.Cluster, rs *domain.ClusterRepair) {
+func (r *Reconciler) emitFaultChanges(c *domain.Cluster, rs *domain.ClusterRepair, faults map[string]domain.NodeFault) {
 	for vm, st := range rs.Nodes {
 		switch {
 		case st.Suspended && st.Note != "":
-			// Suspension is announced once, when RecordAttempt sets it; the note is cleared below so
+			// Suspension is announced once, when MergeFaults sets it; the note is cleared below so
 			// a still-suspended node does not re-announce on every pass.
 			r.emit(c.ID, "error", "reconciler", "auto-repair: "+st.Note)
 			st.Note = ""
-		case st.Fault != "" && st.Attempts == 0 && st.UnhealthySince != nil && st.UnhealthySince.Equal(rs.ObservedAt):
+		case faults[vm] != "" && st.Attempts == 0 && st.UnhealthySince != nil && st.UnhealthySince.Equal(rs.ObservedAt):
 			r.emit(c.ID, "warn", "reconciler", fmt.Sprintf("node %s is %s", vm, st.Fault))
 		case st.Fault == "" && st.RepairedAt != nil && st.RepairedAt.Equal(rs.ObservedAt) && st.Attempts > 0:
 			r.emit(c.ID, "info", "reconciler", fmt.Sprintf("node %s recovered after %d repair attempt(s)", vm, st.Attempts))
