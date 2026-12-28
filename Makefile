@@ -108,7 +108,7 @@ help: ## Show this help
 	@echo ""
 	@echo "  Portal: http://localhost:8080 (nginx serves the SPA + proxies /api to the API on :8081)"
 	@echo ""
-	@echo "  Web portal dev (needs Node 18+; hot-reload against a local 'make run-api'):"
+	@echo "  Web portal dev (needs Node 22.22+; hot-reload against a local 'make run-api'):"
 	@echo "    make web-install Install portal dependencies (npm ci in web/portal)"
 	@echo "    make web-dev     Vite dev server on :5173, proxying /api -> localhost:8080"
 	@echo "    make web-build   Production build of the portal (type-check + vite build)"
@@ -355,7 +355,7 @@ logs-fake:
 
 # ---- Web portal (React + Mantine SPA in web/portal) ------------------------------------
 # `make up` / `up-fake` build and run the portal in a container automatically. These targets
-# are for iterating on the UI locally with hot reload (needs Node 18+ on the host).
+# are for iterating on the UI locally with hot reload (needs Node 22.22+ on the host).
 
 WEB_DIR := web/portal
 
