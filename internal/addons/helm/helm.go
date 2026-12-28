@@ -254,6 +254,14 @@ func (m *Manager) Uninstall(ctx context.Context, c *domain.Cluster, a domain.Add
 // clusterID substitutes the `{{.ClusterID}}` token in catalog `--set` values - how kube-prometheus-
 // stack's Grafana/Prometheus/Alertmanager get a per-cluster route-prefix so the Monitoring page's
 // "Open UI" tunnel can serve their web UIs under /api/clusters/<id>/proxy/<app> (see internal/tunnel).
+//
+// --server-side=false is load-bearing, and needs Helm 4 (Helm 3 has no such flag). Helm 4 creates a
+// NEW release with server-side apply, which makes an add-on impossible to re-add: Helm never deletes
+// the CRDs in a chart's crds/ directory, so they outlive an uninstall, and server-side apply reports
+// a CRD left by another chart version as a field conflict, where client-side apply reports "already
+// exists" - the one error Helm skips. The install would then fail on every retry. --force-conflicts
+// is not an alternative: Helm rejects it for a release made client-side, which is every release
+// created before the move to Helm 4.
 func helmArgs(name, clusterID string, entry catalog.Addon, version, kubeconfig, valuesFile string) []string {
 	args := []string{"upgrade", "--install", name, entry.Chart}
 	// An OCI chart reference (oci://…) is self-contained: the registry lives in the ref itself, so
@@ -266,6 +274,7 @@ func helmArgs(name, clusterID string, entry catalog.Addon, version, kubeconfig, 
 		"--namespace", namespaceOf(entry, name),
 		"--create-namespace",
 		"--kubeconfig", kubeconfig,
+		"--server-side=false",
 		"--wait", "--timeout", timeoutOf(entry),
 	)
 	if valuesFile != "" {

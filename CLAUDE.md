@@ -71,7 +71,9 @@ act** - a repairer without those is a cluster shredder.
   shells out to `ansible-playbook`.
 - **VM images:** golden images built with Packer (`kubeadm`/containerd pre-baked; Ansible only
   *forms* the cluster).
-- **Add-ons:** Helm, driven from the catalog-as-data.
+- **Add-ons:** Helm 4, driven from the catalog-as-data. `--server-side=false` is load-bearing
+  (`helmArgs`): server-side apply, Helm 4's default for a new release, fails on the CRDs an
+  uninstalled chart leaves behind, so an add-on could be removed but never added back.
 - **Secret store:** a central HashiCorp Vault (`internal/vault`, real impl `internal/vault/hcvault`)
   gives each cluster its own KV subtree and policies mirroring the portal's read/write model; the
   bundled **external-secrets** add-on consumes it in-cluster, and the portal's Secrets page surfaces it.
