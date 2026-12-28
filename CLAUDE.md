@@ -965,10 +965,13 @@ action, its own gate).
 - **Quorum outranks the emergency.** Never replace a control plane while another etcd member is
   unreachable - the same refusal, for the same reason, as `EtcdDefragPolicy.DefragDue`.
 - **Give up loudly.** `MaxAttempts` then `Suspended`, with exponential backoff between, and attempts
-  **carried across a flap** so recovery is not an unlimited supply of fresh ones. A repair loop is
-  worse than the fault: it burns host capacity and hides the real cause. Suspension raises the
-  `auto-repair` health check to unhealthy - self-healing has stopped and a human is needed. It is
-  decided by the first observation AFTER the last attempt, since only that knows whether it worked.
+  **carried across a flap** so recovery is not an unlimited supply of fresh ones - and across a change
+  of fault, because a VM that keeps dying is NotReady on every boot and would otherwise be started
+  forever. What does start over with a new fault is the LADDER: its own cheap rung is still to come. A
+  repair loop is worse than the fault: it burns host capacity and hides the real cause. Suspension
+  raises the `auto-repair` health check to unhealthy - self-healing has stopped and a human is needed.
+  It is decided by the first observation AFTER the last attempt, since only that knows whether it
+  worked.
 - **The attempt is recorded BEFORE the work**, never after - the same ordering contract as
   drain-before-destroy. A counter that only advances on success never gives up. It is also why
   `Target`/`Action` are persisted rather than re-derived: the Ready tick decides and `PhaseRepairing`

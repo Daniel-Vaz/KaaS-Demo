@@ -554,6 +554,73 @@ func TestRecoveryClearsStateAndFlappingCarriesAttempts(t *testing.T) {
 	}
 }
 
+// TestFlappingNodeEscalates: a node that fails again soon after a repair goes on where the last episode
+// stopped. Its kubelet has been restarted already, so the next thing to try is the rebuild.
+func TestFlappingNodeEscalates(t *testing.T) {
+	p := repairTestPolicy()
+	start := time.Now()
+	c := repairTestCluster("test-wk-0")
+	c.Repair = &ClusterRepair{Nodes: map[string]*NodeRepairState{
+		"test-wk-0": {Fault: FaultNotReady, UnhealthySince: &start, Attempts: 1, LastAction: ActionRestartKubelet, LastActionAt: &start},
+	}}
+	at := func(after time.Duration, ready bool) RepairPlan {
+		now := start.Add(after)
+		snap := healthy(now, "test-cp-0", "test-wk-0")
+		if !ready {
+			notReady(snap, "test-wk-0")
+		}
+		obs := RepairObservation{Health: snap, Now: now}
+		faults, observable := ObserveFaults(c, obs, p)
+		MergeFaults(c.Repair, c, obs, faults, observable, p)
+		plan, _ := p.Plan(c, obs, faults, observable)
+		return plan
+	}
+	at(5*time.Minute, true)
+	at(10*time.Minute, false)
+	if plan := at(25*time.Minute, false); plan.Act() {
+		t.Fatalf("planned %s again, 15m into the second episode", plan.Action)
+	}
+	if plan := at(45*time.Minute, false); plan.Action != ActionReplace {
+		t.Fatalf("plan = %q, want replace: the cheap repair did not last", plan.Action)
+	}
+}
+
+// TestChangedFaultIsNotACleanSlate: a VM that was powered on is NotReady while it boots. That is a new
+// fault with a cheap repair of its own, but the same broken node: what was spent on it still counts, and
+// a node that was given up on is not picked up again because somebody switched it off to look at it.
+func TestChangedFaultIsNotACleanSlate(t *testing.T) {
+	p := repairTestPolicy()
+	start := time.Now()
+	since := start.Add(-time.Hour)
+	c := repairTestCluster("test-wk-0")
+	c.Repair = &ClusterRepair{Nodes: map[string]*NodeRepairState{
+		"test-wk-0": {Fault: FaultVMDown, UnhealthySince: &since, Attempts: 1, LastAction: ActionPowerOn, LastActionAt: &start},
+	}}
+	at := func(after time.Duration, up bool) RepairPlan {
+		now := start.Add(after)
+		obs := RepairObservation{Now: now, Health: notReady(healthy(now, "test-cp-0", "test-wk-0"), "test-wk-0"),
+			Powered: map[string]bool{"test-cp-0": true, "test-wk-0": up}}
+		faults, observable := ObserveFaults(c, obs, p)
+		MergeFaults(c.Repair, c, obs, faults, observable, p)
+		plan, _ := p.Plan(c, obs, faults, observable)
+		return plan
+	}
+	if plan := at(time.Minute, true); plan.Act() {
+		t.Fatalf("planned %s on a node that is still booting", plan.Action)
+	}
+	if plan := at(12*time.Minute, true); plan.Action != ActionRestartKubelet {
+		t.Fatalf("plan = %q, want restart-kubelet: nothing has been tried against this fault yet", plan.Action)
+	}
+	if got := c.Repair.Nodes["test-wk-0"].Attempts; got != 1 {
+		t.Fatalf("attempts = %d after the fault changed, want the 1 already made", got)
+	}
+
+	c.Repair.Nodes["test-wk-0"].Attempts, c.Repair.Nodes["test-wk-0"].Suspended = p.MaxAttempts, true
+	if plan := at(14*time.Minute, false); plan.Act() || !c.Repair.Nodes["test-wk-0"].Suspended {
+		t.Fatalf("a node that was given up on is picked up again (%q) because its VM was switched off", plan.Action)
+	}
+}
+
 // TestMergeFaultsDropsDepartedNodes: state for a node nothing converges is state that wedges later
 // edits, the same reasoning that prunes node disks off departing nodes.
 func TestMergeFaultsDropsDepartedNodes(t *testing.T) {

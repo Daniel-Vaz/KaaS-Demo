@@ -87,7 +87,7 @@ func (r *Reconciler) emitFaultChanges(c *domain.Cluster, rs *domain.ClusterRepai
 			// a still-suspended node does not re-announce on every pass.
 			r.emit(c.ID, "error", "reconciler", "auto-repair: "+st.Note)
 			st.Note = ""
-		case faults[vm] != "" && st.Attempts == 0 && st.UnhealthySince != nil && st.UnhealthySince.Equal(rs.ObservedAt):
+		case faults[vm] != "" && st.UnhealthySince != nil && st.UnhealthySince.Equal(rs.ObservedAt):
 			r.emit(c.ID, "warn", "reconciler", fmt.Sprintf("node %s is %s", vm, st.Fault))
 		case st.Fault == "" && st.RepairedAt != nil && st.RepairedAt.Equal(rs.ObservedAt) && st.Attempts > 0:
 			r.emit(c.ID, "info", "reconciler", fmt.Sprintf("node %s recovered after %d repair attempt(s)", vm, st.Attempts))

@@ -10,6 +10,7 @@ import (
 	"github.com/Daniel-Vaz/KaaS-demo/internal/domain"
 	"github.com/Daniel-Vaz/KaaS-demo/internal/events"
 	"github.com/Daniel-Vaz/KaaS-demo/internal/health"
+	"github.com/Daniel-Vaz/KaaS-demo/internal/provision"
 	"github.com/Daniel-Vaz/KaaS-demo/internal/store"
 )
 
@@ -419,6 +420,80 @@ func TestNewFaultIsAnnouncedOnce(t *testing.T) {
 	}
 	if n := log.count("node " + worker + " is notready"); n != 1 {
 		t.Fatalf("announced the fault %d times, want once: %q", n, *log)
+	}
+}
+
+// dyingVM is a provisioner on which one VM stops running soon after every boot.
+type dyingVM struct {
+	*provision.Fake
+	off      bool
+	powerOns int
+}
+
+func (p *dyingVM) NodePower(context.Context, string) (map[string]bool, error) {
+	return map[string]bool{"rp11-default-0": !p.off}, nil
+}
+
+func (p *dyingVM) PowerOnNode(context.Context, string, string) error {
+	p.off = false
+	p.powerOns++
+	return nil
+}
+
+// TestDyingVMIsGivenUpOn: a VM that keeps dying used to be started over and over, for as long as the
+// platform ran, without anyone being told. Each boot was seen as NotReady first, and the change from one
+// fault to the other handed out a fresh set of attempts.
+func TestDyingVMIsGivenUpOn(t *testing.T) {
+	r, st := newTestReconciler(t)
+	prov, log := &dyingVM{Fake: provision.NewFake()}, &timeline{}
+	r.Prov, r.Events, r.RepairPolicy = prov, log, reconcileRepairPolicy()
+	c := readyClusterWithWorkers(t, r, st, "rp11", 3)
+	const vm = "rp11-default-0"
+	if nodeByName(c.Nodes, vm).VMName != vm {
+		t.Fatalf("no node %s in %+v", vm, c.Nodes)
+	}
+	booted := true
+	for tick := 0; tick < 40; tick++ {
+		var notReady []string
+		if prov.off || !booted {
+			notReady = []string{vm}
+		}
+		saveHealth(t, st, c, time.Now(), notReady...)
+		c.RepairState().ObservedAt = time.Now().Add(-r.RepairPolicy.ObserveInterval)
+		wasOff, wasBooted := prov.off, booted
+		if err := r.reconcileOne(context.Background(), c); err != nil {
+			t.Fatal(err)
+		}
+		if c.Phase == domain.PhaseRepairing {
+			if err := r.reconcileOne(context.Background(), c); err != nil {
+				t.Fatal(err)
+			}
+		}
+		switch {
+		case wasOff:
+			booted = false // started or not, it is not up yet
+		case !wasBooted:
+			booted = true
+		default:
+			prov.off = true
+		}
+	}
+	limit := r.RepairPolicy.MaxAttempts
+	if prov.powerOns != limit {
+		t.Errorf("started the VM %d times, want %d and then no more", prov.powerOns, limit)
+	}
+	if n := log.count("needs a human"); n != 1 || health.RepairCheck(c, r.RepairPolicy).Status != domain.HealthUnhealthy {
+		t.Errorf("asked for help %d times and the alarm reads %+v, want once and unhealthy", n, health.RepairCheck(c, r.RepairPolicy))
+	}
+	// Every change is on the timeline, once.
+	for text, want := range map[string]int{
+		"node " + vm + " is vm-down":  limit + 1,
+		"node " + vm + " is notready": limit,
+		"node " + vm + " recovered":   limit,
+	} {
+		if n := log.count(text); n != want {
+			t.Errorf("%q is on the timeline %d times, want %d: %q", text, n, want, *log)
+		}
 	}
 }
 

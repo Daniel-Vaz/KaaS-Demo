@@ -60,11 +60,13 @@ type NodeRepairState struct {
 	// UnhealthySince is the first observation that saw this fault. The clock every grace period and
 	// escalation threshold is measured from.
 	UnhealthySince *time.Time `json:"unhealthy_since,omitempty"`
-	// Attempts is how many repairs have been started for this fault episode. It is the rung index
-	// AND the give-up counter, and it is incremented BEFORE the work runs - see RecordAttempt.
+	// Attempts is how many repairs have been started since the node was last healthy for long enough to
+	// be forgotten, whatever its fault was called at the time. It is the give-up counter, and it is
+	// incremented BEFORE the work runs - see RecordAttempt.
 	Attempts int `json:"attempts,omitempty"`
-	// LastAction / LastActionAt are what was tried and when; together with Attempts they drive the
-	// exponential backoff that keeps a doomed node from being rebuilt on a loop.
+	// LastAction / LastActionAt are what was last tried against the current fault and when. LastAction is
+	// the rung: empty means the fault's own cheap repair is still to come. Together with Attempts they
+	// drive the exponential backoff that keeps a doomed node from being rebuilt on a loop.
 	LastAction   RepairAction `json:"last_action,omitempty"`
 	LastActionAt *time.Time   `json:"last_action_at,omitempty"`
 	// RepairedAt is when this node last came back healthy after the platform acted on it. Kept
@@ -362,7 +364,7 @@ func MergeFaults(r *ClusterRepair, c *Cluster, obs RepairObservation, faults map
 			// ladder from rung zero every time would be an unlimited supply of fresh attempts.
 			repaired := now
 			was := st.Attempts
-			*st = NodeRepairState{RepairedAt: &repaired, Attempts: was}
+			*st = NodeRepairState{RepairedAt: &repaired, Attempts: was, LastAction: st.LastAction}
 			if was > 0 {
 				st.Note = fmt.Sprintf("recovered after %d repair attempt(s)", was)
 			}
@@ -372,21 +374,27 @@ func MergeFaults(r *ClusterRepair, c *Cluster, obs RepairObservation, faults map
 				// Decided here rather than when the last attempt is recorded, because until the node has
 				// been seen again nobody knows that it did not work.
 				st.Suspended = true
-				st.Note = fmt.Sprintf("%s is still %s after %d repair attempt(s) - repair suspended, needs a human", vm, fault, st.Attempts)
+				st.Note = fmt.Sprintf("%s is %s after %d repair attempt(s) - repair suspended, needs a human", vm, fault, st.Attempts)
 			}
 		default:
-			// A new episode, or the fault changed class (NotReady became VM-down). Reset the clock -
-			// but carry attempts forward when the node is flapping, so repeated short episodes
-			// escalate and eventually suspend instead of resetting each other.
+			// A new episode, or the fault changed class (NotReady became VM-down). Reset the clock.
 			since := now
-			carried := 0
-			if st.RepairedAt != nil && now.Sub(*st.RepairedAt) <= p.flapWindow() {
-				carried = st.Attempts
+			next := NodeRepairState{Fault: fault, UnhealthySince: &since}
+			switch {
+			case st.Fault != "":
+				// The node was never healthy in between, so what was already spent on it still counts, and
+				// a node the platform has given up on stays given up on. Every VM that is started is
+				// NotReady for a while: if that were a clean slate, one that keeps dying would be started
+				// forever. LastAction is not kept, because nothing has been tried against THIS fault, and
+				// powering a VM on says nothing about whether restarting its kubelet would help.
+				next.Attempts, next.Suspended = st.Attempts, st.Suspended
+			case st.Attempts > 0 && st.RepairedAt != nil && now.Sub(*st.RepairedAt) <= p.flapWindow():
+				// Flapping. Repeated short episodes escalate and eventually suspend instead of resetting
+				// each other, so this one goes on where the last one stopped.
+				next.Attempts, next.LastAction = st.Attempts, st.LastAction
+				next.Note = fmt.Sprintf("re-failed within %s of a repair", HumanDuration(p.flapWindow()))
 			}
-			*st = NodeRepairState{Fault: fault, UnhealthySince: &since, Attempts: carried}
-			if carried > 0 {
-				st.Note = fmt.Sprintf("re-failed within %s of a repair", HumanDuration(p.flapWindow()))
-			}
+			*st = next
 		}
 	}
 }
@@ -484,8 +492,8 @@ func (p RepairPolicy) nextAction(c *Cluster, n Node, st *NodeRepairState, fault 
 	}
 	elapsed := now.Sub(*st.UnhealthySince)
 
-	// The cheap rung, chosen by fault class, and only on the first attempt of an episode.
-	if st.Attempts == 0 {
+	// The cheap rung, chosen by fault class, and only while nothing has been tried against that fault.
+	if st.LastAction == "" {
 		switch fault {
 		case FaultVMDown:
 			// No grace period: the hypervisor saying a VM is off is not a heartbeat that might come
