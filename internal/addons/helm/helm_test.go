@@ -57,6 +57,7 @@ func TestHelmArgs(t *testing.T) {
 		"--namespace", "metrics-server",
 		"--create-namespace",
 		"--kubeconfig", "/tmp/kc",
+		"--server-side=false",
 		"--wait", "--timeout", "5m",
 		"--set", "args[0]=--kubelet-insecure-tls",
 	}

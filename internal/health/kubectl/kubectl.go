@@ -24,7 +24,7 @@ import (
 	"github.com/Daniel-Vaz/KaaS-demo/internal/procstream"
 )
 
-// Helm 3 stamps every resource it manages with this label, and records the release it belongs to
+// Helm stamps every resource it manages with this label, and records the release it belongs to
 // in this annotation - so the add-on check can scope to exactly the cluster's add-on releases
 // (each add-on is a Helm release named after the add-on; see internal/addons/helm) rather than
 // every workload in the cluster.

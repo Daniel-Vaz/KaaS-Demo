@@ -13,10 +13,12 @@
 # catalog add-ons). Cilium is the only supported CNI; add another by reintroducing a branch keyed
 # on a `cni` var.
 
+# A Helm already on the node is kept (`creates`), so a control plane built before the move to Helm 4
+# still runs Helm 3 here. The commands below must stay valid for both: no Helm 4-only flags.
 - name: Ensure helm is present (control plane only, for the Cilium chart)
   ansible.builtin.shell: |
     set -o pipefail
-    curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+    curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-4 | bash
   args:
     executable: /bin/bash
     creates: /usr/local/bin/helm

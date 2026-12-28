@@ -18,16 +18,19 @@ packer/output/
 *.qcow2
 *.img
 
-# Terraform / OpenTofu state and plugin caches (per-cluster, derived).
-*.tfstate
-*.tfstate.*
-.terraform/
-.terraform.lock.hcl
+# Terraform / OpenTofu state and plugin caches (per-cluster, derived). The `**/` is load-bearing here
+# and below: unlike .gitignore, a bare pattern in this file matches at the context ROOT only. Without
+# it a developer's infra/<module>/.terraform.lock.hcl reaches the worker image, where `providers
+# mirror` obeys it and bakes in whatever provider version that lock happens to hold.
+**/*.tfstate
+**/*.tfstate.*
+**/.terraform/
+**/.terraform.lock.hcl
 
 # Local env / secrets and editor cruft.
-.env
-*.pem
-*.key
+**/.env
+**/*.pem
+**/*.key
 .idea/
 .vscode/
 .DS_Store

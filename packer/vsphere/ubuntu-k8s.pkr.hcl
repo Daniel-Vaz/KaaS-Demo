@@ -6,7 +6,7 @@
 # catalog.GoldenImageNameFor("vsphere", …) produces, and what internal/provision/vsphere preflights
 # before a rolling OS upgrade.
 #
-#   make golden-image-vsphere OS_NAME=ubuntu-26.04 K8S_VERSION=1.36.2
+#   make golden-image-vsphere OS_NAME=ubuntu-26.04 K8S_VERSION=1.37.4
 #
 # PREREQUISITE - the seed template (once per OS, out of band). See docs/infrastructure.md for the
 # exact `govc import.ova` invocation: it needs a datastore, a resource pool, and a NetworkMapping
@@ -22,7 +22,7 @@ packer {
   required_plugins {
     vsphere = {
       source  = "github.com/hashicorp/vsphere"
-      version = "~> 1.4"
+      version = "~> 2.5"
     }
     ansible = {
       source  = "github.com/hashicorp/ansible"
@@ -32,7 +32,7 @@ packer {
 }
 
 locals {
-  k8s_minor = join(".", slice(split(".", var.k8s_version), 0, 2)) # 1.36.2 -> 1.36
+  k8s_minor = join(".", slice(split(".", var.k8s_version), 0, 2)) # 1.37.4 -> 1.37
   # Same NoCloud user-data as the KVM build, delivered over guestinfo instead of a CD.
   user_data = <<-EOT
     #cloud-config

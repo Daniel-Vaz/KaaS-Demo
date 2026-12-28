@@ -94,7 +94,7 @@ variable "build_nameserver" {
 
 variable "k8s_version" {
   type        = string
-  default     = "1.36.2"
+  default     = "1.37.4"
   description = "Kubernetes version to bake (should match a catalog bundle's kubernetes)."
 }
 
@@ -106,6 +106,6 @@ variable "os_name" {
 
 variable "output_name" {
   type        = string
-  default     = "ubuntu-26.04-k8s-1.36.2"
+  default     = "ubuntu-26.04-k8s-1.37.4"
   description = "Template name. Convention (catalog.GoldenImageNameFor for proxmox): <os_name>-k8s-<k8s_version>, no file suffix. `make golden-image-proxmox` computes it from OS_NAME/K8S_VERSION."
 }
