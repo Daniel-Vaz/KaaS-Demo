@@ -57,8 +57,9 @@ when not to.** The refusal conditions are the load-bearing part:
   `auto-repair` health check turns unhealthy - a human is needed. A repair loop is worse than the
   fault.
 
-Rebuilding a node re-creates its VM and root disk from the same golden image while **preserving its
-extra data disks** (and their Longhorn replicas) on every provider.
+Rebuilding a node re-creates its VM and root disk from the same golden image - or from the cluster's
+current one if that image is gone - while **preserving its extra data disks** (and their Longhorn
+replicas) on every provider.
 
 ## Periodic control-plane backups
 

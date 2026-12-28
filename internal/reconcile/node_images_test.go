@@ -2,6 +2,8 @@ package reconcile
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/Daniel-Vaz/KaaS-demo/internal/catalog"
@@ -116,5 +118,42 @@ func TestOSUpgradeRebuildsOneNodePerCall(t *testing.T) {
 	}
 	if len(rebuilt) != 5 {
 		t.Errorf("rebuilt %v, want all 5 nodes", rebuilt)
+	}
+}
+
+// imageStock is a provisioner that can clone only from the images listed.
+type imageStock struct {
+	*provision.Fake
+	images []string
+}
+
+func (p imageStock) ImageAvailable(name string) error {
+	if slices.Contains(p.images, name) {
+		return nil
+	}
+	return fmt.Errorf("no image %q", name)
+}
+
+// A node that has been through an in-place upgrade outlives the image it was cloned from: nothing new
+// uses that one, so it gets deleted. The node must still be repairable, from the image its cluster is
+// on now.
+func TestRepairImage(t *testing.T) {
+	r, _ := newTestReconcilerWithCatalog(t, upgradeChainCatalog(t))
+	was, now := catalog.GoldenImageName("ubuntu-22.04", "1.35.6"), catalog.GoldenImageName("ubuntu-22.04", "1.36.2")
+	c := &domain.Cluster{ID: "ri", Name: "ri", OSImage: "ubuntu-22.04", K8sVersion: "1.36.2"}
+	for name, tc := range map[string]struct {
+		cloned string
+		stock  []string
+		want   string
+	}{
+		"like for like while its image exists": {was, []string{was, now}, was},
+		"its image is gone":                    {was, []string{now}, now},
+		"its image was never recorded":         {"", []string{now}, now},
+		"neither exists: name its own":         {was, nil, was},
+	} {
+		r.Prov = imageStock{provision.NewFake(), tc.stock}
+		if got := r.repairImage(c, domain.Node{VMName: "ri-default-0", Image: tc.cloned}); got != tc.want {
+			t.Errorf("%s: rebuilt from %s, want %s", name, got, tc.want)
+		}
 	}
 }

@@ -139,12 +139,13 @@ created after it: a new cluster, an added worker, or a node rebuilt by an OS upg
 
 - **Rebuilding an image under the same name is safe.** `make` skips an image that already exists, so
   remove the old one first. Existing nodes are not affected.
-- **Keep an image while any node created from it exists.** Automatic repair needs it to rebuild a broken
-  node, and on vSphere and Proxmox the template is looked up by name on every change to the cluster. If
-  one is missing, build it again under the same name.
-- **On a [remote KVM host](providers/libvirt.md), never delete a staged image by hand** while nodes
-  created from it exist: their disks read from that file. The platform stages a rebuilt image next to the
-  old one instead of over it.
+- **On vSphere and Proxmox, keep a template while any node cloned from it exists.** It is looked up by name
+  on every change to the cluster. If it is missing, build it again under the same name.
+- **On a [remote KVM host](providers/libvirt.md#remote-kvm-hosts), never delete a staged image by hand**
+  while nodes created from it exist: their disks read from that file. The platform stages a rebuilt image
+  next to the old one instead of over it.
+- **On a local KVM host an old image can go** once no new cluster will use it. Every cluster has its own
+  copy, and automatic repair rebuilds a node from the cluster's current image if the original is gone.
 
 ## Building without `make`
 
