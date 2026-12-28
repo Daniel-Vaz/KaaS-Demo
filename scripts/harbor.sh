@@ -28,7 +28,7 @@
 # full cleanup - `make down` reaps instead, and `make down KEEP_CACHE=1` opts back into stopping.
 set -euo pipefail
 
-HARBOR_VERSION="${HARBOR_VERSION:-v2.15.1}"
+HARBOR_VERSION="${HARBOR_VERSION:-v2.15.5}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIR="$ROOT/deploy/harbor"
 DIST="$DIR/harbor"            # the extracted installer (gitignored)
