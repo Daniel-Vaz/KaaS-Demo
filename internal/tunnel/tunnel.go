@@ -3,7 +3,7 @@
 // but the platform installs no ingress or gateway controller, so those UIs have no external address.
 // This seam gives a browser a same-origin route to them: a per-cluster HTTP reverse proxy that rides
 // the same path every other cluster-query seam uses - API → host-networked exec agent → the API
-// server's `services/<svc>:<port>/proxy` endpoint (see docs/networking.md). No ingress, no new
+// server's `services/<svc>:<port>/proxy` endpoint (see docs/deploy/providers/libvirt.md). No ingress, no new
 // API↔agent transport: it is the Monitoring seam's proxy generalised from one `kubectl get --raw`
 // into a full streaming HTTP proxy.
 //

@@ -23,9 +23,9 @@ import (
 var clusterIDRE = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // LocalExecer runs kubectl directly on the host it lives on - the worker or the shell sandbox, the
-// only containers with a route to the cluster API server (see docs/networking.md). It writes each
-// cluster's kubeconfig to a private per-cluster temp file under WorkDir and points kubectl at it
-// with --kubeconfig.
+// only containers with a route to the cluster API server (see docs/deploy/providers/libvirt.md). It writes
+// each cluster's kubeconfig to a private per-cluster temp file under WorkDir and points kubectl at it with
+// --kubeconfig.
 type LocalExecer struct {
 	Bin          string // "kubectl"
 	WorkDir      string // base dir for per-cluster kubeconfig files

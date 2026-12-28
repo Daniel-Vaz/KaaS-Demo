@@ -1,5 +1,5 @@
 // Package events is the provisioning timeline: an append-only stream per cluster that
-// the reconciler writes and the API tails over SSE (see docs/architecture.md).
+// the reconciler writes and the API tails over SSE (see docs/concepts/architecture.md).
 //
 // Broker fans events out to local SSE subscribers. In fake mode (or the worker's
 // KAAS_SEED_DEMO dev path) the reconciler and the subscriber share one process, so a plain

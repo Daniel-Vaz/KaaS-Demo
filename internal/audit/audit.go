@@ -3,8 +3,8 @@
 // summarized page the portal renders as a "who changed what" activity feed.
 //
 // Audit logging is enabled by default on every cluster (the ansible controlplane_audit role patches
-// the kube-apiserver static pod with an audit policy + a stdout backend - see
-// docs/configuration-management.md). The API server writes each event as one JSON line to its OWN
+// the kube-apiserver static pod with an audit policy + a stdout
+// backend). The API server writes each event as one JSON line to its OWN
 // stdout, so reading them back is just `kubectl logs kube-apiserver-<node>` - the SAME worker exec
 // agent the Workloads/Monitoring/Security seams use (internal/audit/kubectl). No new in-cluster
 // component and no new API<->worker transport is added. The Fake synthesizes a plausible, live-drifting

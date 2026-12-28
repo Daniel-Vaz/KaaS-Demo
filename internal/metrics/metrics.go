@@ -4,7 +4,7 @@
 // Unlike the other seams this one is read-only and its output is live/observed telemetry, not
 // desired state: the reconciler samples it on a slow ticker and upserts the latest snapshot into
 // the store, and the API serves that snapshot read-through (only the worker can reach the cluster
-// network - see docs/networking.md). Fake synthesizes plausible, drifting usage so the portal's
+// network - see docs/deploy/providers/libvirt.md). Fake synthesizes plausible, drifting usage so the portal's
 // gauges move without a real cluster; the real implementation shells out to `kubectl top`.
 package metrics
 

@@ -230,7 +230,7 @@ func (p *Provisioner) ImageAvailable(name string) error {
 	}
 	if !ok {
 		return fmt.Errorf("proxmox: golden image (VM template) %q not found on node %s - build it first "+
-			"(make golden-image-proxmox OS_NAME=... K8S_VERSION=...); see docs/infrastructure.md", name, p.cfg.Node)
+			"(make golden-image-proxmox OS_NAME=... K8S_VERSION=...); see docs/deploy/golden-images.md", name, p.cfg.Node)
 	}
 	return nil
 }

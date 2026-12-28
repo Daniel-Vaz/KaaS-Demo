@@ -7,10 +7,10 @@
 // Unlike the metrics/health seams - which the reconciler samples on a slow ticker and snapshots
 // into the store - this seam is on-demand and interactive: the API calls it per request to browse
 // and act on workloads. As with every seam that touches a cluster, only the worker can reach the
-// cluster API server (see docs/networking.md), so the real implementation (internal/kube/kubectl)
-// runs there and the API reaches it through the worker exec agent (internal/kube/proxy →
-// internal/shell/agent). The Fake synthesizes plausible workloads from control-plane state so the
-// whole page stays demoable under `make up-fake`, mirroring the fake shell.
+// cluster API server (see docs/deploy/providers/libvirt.md), so the real implementation
+// (internal/kube/kubectl) runs there and the API reaches it through the worker exec agent
+// (internal/kube/proxy → internal/shell/agent). The Fake synthesizes plausible workloads from control-plane
+// state so the whole page stays demoable under `make up-fake`, mirroring the fake shell.
 //
 // Fidelity/security shortcut (shared with the shell, see internal/shell): the exec channel forwards
 // a cluster kubeconfig to a host-networked worker over a plaintext localhost bearer token. Read vs.

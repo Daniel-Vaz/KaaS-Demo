@@ -5,7 +5,7 @@
 // Like metrics.Collector this seam is read-only and its output is live/observed telemetry, not
 // desired state: the reconciler evaluates it on a slow ticker and upserts the latest snapshot into
 // the store, and the API serves that snapshot read-through (only the worker can reach the cluster
-// network - see docs/networking.md). Health is deliberately decoupled from the reconcile state
+// network - see docs/deploy/providers/libvirt.md). Health is deliberately decoupled from the reconcile state
 // machine: it never changes a cluster's Phase (a Ready cluster can be Degraded). Fake synthesizes
 // an all-healthy snapshot from control-plane state so the portal's health panel renders without a
 // real cluster; the real implementation (health/kubectl) queries the cluster API with

@@ -2,7 +2,7 @@
 // a WebSocket to the API, which delegates to a Backend: the fake backend synthesizes kubectl output
 // in-process (so make up-fake stays demoable with no KVM), while the worker-proxy backend bridges
 // the session to a real bash+kubectl PTY running on the host-networked worker - the only place with
-// a network route to the cluster's API server (see docs/networking.md). Both speak the same tiny
+// a network route to the cluster's API server (see docs/deploy/providers/libvirt.md). Both speak the same tiny
 // framing over a Conn, so the session logic is transport-agnostic.
 //
 // Isolation: the real shell is a full bash+kubectl PTY, so it is confined by WHERE it runs, not by

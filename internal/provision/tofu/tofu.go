@@ -278,7 +278,7 @@ func (p *Provisioner) ImageAvailable(name string) error {
 	}
 	path := filepath.Join(p.cfg.ImageDir, name)
 	if _, err := os.Stat(path); err != nil {
-		return fmt.Errorf("golden image %q not found in %s - build it first (make golden-image OS_NAME=... K8S_VERSION=...); see docs/infrastructure.md", name, p.cfg.ImageDir)
+		return fmt.Errorf("golden image %q not found in %s - build it first (make golden-image OS_NAME=... K8S_VERSION=...); see docs/deploy/golden-images.md", name, p.cfg.ImageDir)
 	}
 	return nil
 }

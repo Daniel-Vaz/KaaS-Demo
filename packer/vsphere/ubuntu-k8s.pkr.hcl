@@ -8,7 +8,7 @@
 #
 #   make golden-image-vsphere OS_NAME=ubuntu-26.04 K8S_VERSION=1.37.4
 #
-# PREREQUISITE - the seed template (once per OS, out of band). See docs/infrastructure.md for the
+# PREREQUISITE - the seed template (once per OS, out of band). See docs/deploy/golden-images.md for the
 # exact `govc import.ova` invocation: it needs a datastore, a resource pool, and a NetworkMapping
 # (the OVA declares a NIC on "VM Network", which won't exist in your vCenter).
 #

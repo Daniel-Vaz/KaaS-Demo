@@ -1,6 +1,6 @@
 // Package netpool is the IP-address-management (IPAM) admission check for a cluster's dedicated
 // node network. Each cluster provisions its own isolated libvirt NAT bridge (see infra/libvirt and
-// docs/networking.md); this package decides the CIDR that bridge uses - either validating a
+// docs/deploy/providers/libvirt.md); this package decides the CIDR that bridge uses - either validating a
 // user-supplied one or auto-allocating the next free block from the platform supernet - and
 // derives the HA API VIP from it.
 //
@@ -27,7 +27,7 @@ const (
 	maxPrefix       = 28              // smallest (a /28 still fits 3 control planes + a few workers + the VIP)
 
 	// vipOffsetFromTop places the HA API VIP this far below the subnet broadcast - high in the
-	// range, above the DHCP pool libvirt's dnsmasq fills from the bottom (see docs/networking.md).
+	// range, above the DHCP pool libvirt's dnsmasq fills from the bottom (see docs/deploy/providers/libvirt.md).
 	vipOffsetFromTop = 6
 
 	// lbOffsetFromTop places the default MetalLB LoadBalancer address one slot below the VIP - also

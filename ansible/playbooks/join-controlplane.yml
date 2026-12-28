@@ -84,7 +84,7 @@
     - name: Wait for this control plane to report Ready
       # super-admin.conf, not admin.conf: this node just ran `kubeadm join --control-plane`, before
       # admin.conf's kubeadm:cluster-admins ClusterRoleBinding has necessarily propagated through the
-      # RBAC authorizer's cache - see docs/configuration-management.md.
+      # RBAC authorizer's cache.
       ansible.builtin.command: >
         kubectl --kubeconfig /etc/kubernetes/super-admin.conf wait node/{{ target_node }}
         --for=condition=Ready --timeout=300s

@@ -2637,7 +2637,7 @@ func (a *App) Register(username, password string) (*domain.User, error) {
 // (In ldap mode the response is still uniform, but the response TIME is not: a local account costs
 // a bcrypt compare, an unknown one costs a round trip to a domain controller. Closing that channel
 // would mean always doing both, on every login. We accept the oracle instead - see
-// docs/architecture.md's "production would…" list.)
+// the "Fidelity stance" in CLAUDE.md.)
 //
 // Local accounts are tried FIRST, and this is the break-glass guarantee: the seeded admin
 // authenticates with its own password even when the directory is unreachable, which is what keeps
@@ -3902,7 +3902,7 @@ func buildHealthChecker(log *slog.Logger, kvm *kvmhost.Host) (health.Checker, er
 // buildShellBackend selects the in-browser cluster terminal backend from KAAS_SHELL (fake|worker).
 // fake is an in-process pseudo-terminal that synthesizes kubectl output from control-plane state
 // (keeps make up-fake demoable). worker is the API-side proxy: it can't reach clusters itself, so it
-// bridges each session to the host-networked worker's exec agent (see docs/networking.md).
+// bridges each session to the host-networked worker's exec agent (see docs/deploy/providers/libvirt.md).
 func buildShellBackend(log *slog.Logger) (shell.Backend, error) {
 	switch strings.ToLower(getenv("KAAS_SHELL", "fake")) {
 	case "fake":

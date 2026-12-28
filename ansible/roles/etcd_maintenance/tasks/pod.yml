@@ -9,7 +9,7 @@
 # one-member-at-a-time guarantee that keeps quorum.
 #
 # The node name is inventory_hostname because every kubeadm init/join passes
-# `--node-name {{ inventory_hostname }}` (see docs/configuration-management.md - load-bearing on
+# `--node-name {{ inventory_hostname }}` (load-bearing on
 # Proxmox, where the guest hostname differs from the platform's VM name).
 #
 # Retried: on an HA cluster this can run moments after a peer's etcd was bounced, and `kubectl` to a

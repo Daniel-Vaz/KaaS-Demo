@@ -231,7 +231,7 @@ func (p *Provisioner) ImageAvailable(name string) error {
 	tmplPath := path.Join(p.cfg.ParentFolder, name)
 	if _, err := finder.VirtualMachine(ctx, tmplPath); err != nil {
 		return fmt.Errorf("vsphere: golden image (VM template) %q not found under %s in %s - build it first "+
-			"(make golden-image-vsphere OS_NAME=... K8S_VERSION=...); see docs/infrastructure.md: %w",
+			"(make golden-image-vsphere OS_NAME=... K8S_VERSION=...); see docs/deploy/golden-images.md: %w",
 			name, p.cfg.ParentFolder, p.cfg.Datacenter, err)
 	}
 	return nil

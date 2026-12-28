@@ -7,7 +7,7 @@
 // Like the metrics/health seams it is read-only, live/observed telemetry (never desired state); like
 // the kube (Workloads) seam it is on-demand and interactive rather than sampled on the reconcile
 // ticker. And like every seam that touches a cluster, only the worker can reach the cluster network
-// (see docs/networking.md): the real implementation (internal/monitoring/promql) reuses the same
+// (see docs/deploy/providers/libvirt.md): the real implementation (internal/monitoring/promql) reuses the same
 // kubectl exec path the Workloads seam uses - `kubectl get --raw .../services/proxy/api/v1/query` -
 // so no new API↔worker transport is introduced. The Fake synthesizes plausible, drifting series from
 // control-plane state so the whole page is demoable under `make up-fake`.

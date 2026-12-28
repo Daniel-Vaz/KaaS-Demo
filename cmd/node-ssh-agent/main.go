@@ -4,7 +4,7 @@
 //
 // It hosts exactly what internal/nodessh/agent serves: GET /node-ssh, which opens one `ssh` session
 // as the kaas user on a caller-named cluster VM (internal/nodessh/sshpty). Like the shell agent it is
-// host-networked (the only route to the cluster subnets, see docs/networking.md).
+// host-networked (the only route to the cluster subnets, see docs/deploy/providers/libvirt.md).
 //
 // Unlike the shell agent it is NOT credential-free - and that difference is deliberate. Reaching a
 // cluster VM needs the platform's VM SSH key (KAAS_SSH_PRIVATE_KEY_FILE), and chaining through a

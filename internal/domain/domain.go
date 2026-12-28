@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Phase is the cluster lifecycle state. See docs/architecture.md for the diagram.
+// Phase is the cluster lifecycle state. See docs/concepts/architecture.md for the diagram.
 type Phase string
 
 const (

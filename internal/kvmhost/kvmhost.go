@@ -3,8 +3,9 @@
 //
 // The historical assumption was "the KVM host is localhost": the worker ran host-networked on the
 // box that owned the libvirt socket and the per-cluster virbrN bridges, so libvirt was a unix
-// socket away and the cluster subnets were directly routable (see docs/networking.md). A remote
-// KVM host breaks all four of those paths at once, and each needs a different answer:
+// socket away and the cluster subnets were directly routable (see
+// docs/deploy/providers/libvirt.md#remote-kvm-hosts). A remote KVM host breaks all four of those paths at
+// once, and each needs a different answer:
 //
 //	libvirt (OpenTofu)   → qemu+ssh:// instead of qemu:///system            LibvirtURI
 //	SSH to VMs (Ansible) → ssh ProxyCommand through the KVM host as bastion  AnsibleSSHCommonArgs
@@ -216,12 +217,12 @@ func (h *Host) Start(ctx context.Context, log *slog.Logger) error {
 		return nil
 	}
 	// Another worker replica on this host may already hold the tunnel: the workers are
-	// host-networked (docs/networking.md), so they share one network namespace and one loopback,
-	// and only the first can bind SocksAddr. The tunnel is a shared, stateless route to the
-	// hypervisor - nothing about it is per-replica - so a second worker simply uses the one that is
-	// already up rather than dying on "address already in use". It also does not own it: Stop
-	// leaves it alone, so a replica shutting down can't cut the tunnel out from under its peers.
-	// (This is the same sharing the shell sandbox already relies on - see ProxyURLFromEnv.)
+	// host-networked (docs/deploy/providers/libvirt.md#remote-kvm-hosts), so they share one network
+	// namespace and one loopback, and only the first can bind SocksAddr. The tunnel is a shared, stateless
+	// route to the hypervisor - nothing about it is per-replica - so a second worker simply uses the one
+	// that is already up rather than dying on "address already in use". It also does not own it: Stop
+	// leaves it alone, so a replica shutting down can't cut the tunnel out from under its peers. (This is
+	// the same sharing the shell sandbox already relies on - see ProxyURLFromEnv.)
 	if listening(h.SocksAddr) {
 		h.shared = true
 		log.Info("reusing the SOCKS tunnel already open on this host", "socks", h.SocksAddr, "host", h.Addr)

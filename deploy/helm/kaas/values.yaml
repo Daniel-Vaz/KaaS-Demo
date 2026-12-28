@@ -43,7 +43,7 @@ image:
   pullPolicy: IfNotPresent
   pullSecrets: []
 
-# --- Infrastructure providers (see docs/architecture.md#infrastructure-providers) ----------------
+# --- Infrastructure providers (see docs/deploy/providers/) ----------------
 # `kvm` (below) is always available and needs no entry here. Add `vsphere` and/or `proxmox` to
 # `providers` to offer them too - the portal's wizard shows an Infrastructure step only when more
 # than one is enabled. Both are "shared-network" providers (clone a golden template onto one
@@ -77,7 +77,7 @@ infra:
       range: ""                 # "<first>-<last>", inclusive; static mode only
 
     # This deployment's OWN capacity ceiling and conserved pool - separate from kvm's KAAS_BUDGET_*
-    # below, because capacity is not fungible between backends (see docs/architecture.md).
+    # below, because capacity is not fungible between backends (see docs/deploy/configuration.md).
     budget:
       vcpu: 64
       memMB: 131072
@@ -280,7 +280,7 @@ harbor:
   externalURL: ""
   harborAdminPassword: ""
 
-# --- Platform configuration (see docs/running.md) -----------------------------------------------
+# --- Platform configuration (see docs/deploy/configuration.md) -----------------------------------------------
 config:
   # Master key for at-rest secret encryption (AES-256-GCM) AND the session-cookie signer. It must be
   # the SAME for api and worker, and STABLE across upgrades - change it and every stored kubeconfig
@@ -308,7 +308,7 @@ config:
   adminPassword: admin
 
   # The platform-wide capacity budget the reconciler admits clusters against. The admin's own quota
-  # is whatever is left unallocated (a conserved pool - see docs/architecture.md).
+  # is whatever is left unallocated (a conserved pool - see docs/deploy/configuration.md).
   budgetVCPU: 16
   budgetMemMB: 24576
 
@@ -338,7 +338,7 @@ existingSecret: ""
 # --- Components ---------------------------------------------------------------------------------
 # Every one of these is stateless and safe to replicate - the coordination lives in Postgres
 # (advisory-locked admission, a unique-per-cluster durable queue, leader-elected sweeps). See
-# docs/architecture.md#horizontal-scaling.
+# docs/concepts/architecture.md#horizontal-scaling.
 
 # The portal: nginx serving the SPA and reverse-proxying /api to the API Service.
 web:
@@ -521,7 +521,7 @@ nodessh:
 # --- Postgres -----------------------------------------------------------------------------------
 # Desired/observed state AND the durable job queue (River). The single source of truth, and the one
 # component the chart does NOT scale: real HA Postgres (replication, failover, connection routing)
-# is out of scope for the demo - see docs/architecture.md. The bundled StatefulSet is a
+# is out of scope for the demo - see docs/concepts/architecture.md. The bundled StatefulSet is a
 # single-replica, demo-grade database; point `external` at a managed instance for anything real.
 postgres:
   enabled: true

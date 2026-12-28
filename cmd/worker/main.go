@@ -1,6 +1,6 @@
 // Command worker runs the reconciler headless - the component that (in the real topology)
 // owns reconciliation and is the ONLY one that touches libvirt/KVM. It runs host-networked
-// with the libvirt socket mounted (see docs/networking.md); the API enqueues work by bumping
+// with the libvirt socket mounted (see docs/deploy/providers/libvirt.md); the API enqueues work by bumping
 // desired state in the shared Postgres and this worker drives it via River.
 //
 //	make up                                # runs this as a container with real providers
@@ -51,7 +51,7 @@ func main() {
 
 	// The worker is the only component with a network route to the cluster API servers, so it also
 	// hosts the interactive-shell exec agent (a real bash+kubectl PTY the API proxies the browser
-	// to). No-op unless KAAS_SHELL_LISTEN is set. See docs/networking.md.
+	// to). No-op unless KAAS_SHELL_LISTEN is set. See docs/deploy/providers/libvirt.md.
 	a.StartShellAgent(ctx)
 
 	if os.Getenv("KAAS_SEED_DEMO") == "1" {

@@ -10,8 +10,8 @@
 #     control plane must process one node at a time (serial: 1), waiting for quorum before the next.
 #   - The kube-proxy ConfigMap is a single cluster-wide object, patched once, and needs
 #     super-admin.conf - which exists ONLY on the control plane that ran the original `kubeadm init`,
-#     never on one that joined via `kubeadm join --control-plane` (see
-#     docs/configuration-management.md). That is guaranteed to be control_plane[0].
+#     never on one that joined via `kubeadm join --control-plane`. That is
+#     guaranteed to be control_plane[0].
 #
 # A single play with `run_once: true` tasks for the kube-proxy half (the previous shape here) looks
 # right but isn't: `run_once` combined with `serial` is a documented Ansible gotcha - with serial:1,

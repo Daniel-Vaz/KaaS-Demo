@@ -10,10 +10,10 @@
 //
 // Like the monitoring/kube seams it is on-demand and interactive (queried per request, never sampled
 // on the reconcile ticker), and like every seam that touches a cluster only the worker can reach the
-// cluster API server (see docs/networking.md): the real implementation (internal/security/kubectl)
-// reuses the same worker exec agent the Workloads/Monitoring seams use - each query is a
-// `kubectl get <report>.aquasecurity.github.io -A -o json` - so no new API↔worker transport is added.
-// The Fake synthesizes a plausible, drifting set of reports from control-plane state so the whole
+// cluster API server (see docs/deploy/providers/libvirt.md): the real implementation
+// (internal/security/kubectl) reuses the same worker exec agent the Workloads/Monitoring seams use - each
+// query is a `kubectl get <report>.aquasecurity.github.io -A -o json` - so no new API↔worker transport is
+// added. The Fake synthesizes a plausible, drifting set of reports from control-plane state so the whole
 // page is demoable under `make up-fake`.
 //
 // Fidelity/security shortcut (shared with monitoring): the queries run with the cluster ADMIN

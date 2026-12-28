@@ -1,6 +1,6 @@
 // Package agent is the exec agent: a small HTTP/WebSocket server the API dials to reach a cluster. It
 // runs on a host-networked container (the only place with a network route to the cluster API server;
-// see docs/networking.md) - in real mode the dedicated, unprivileged `shell` sandbox
+// see docs/deploy/providers/libvirt.md) - in real mode the dedicated, unprivileged `shell` sandbox
 // (cmd/shell-agent), and in the single-process dev path (make run-worker) the worker itself. It
 // serves two kinds of request, both authenticated by a shared bearer token:
 //
@@ -136,7 +136,7 @@ func (a *Agent) handleKubeExec(w http.ResponseWriter, r *http.Request) {
 // handleHTTPProxy is the tunnel seam's real backend (internal/tunnel): a full streaming HTTP reverse
 // proxy from the API to an in-cluster web UI (Grafana/Prometheus/Alertmanager), routed - like every
 // other cluster access - through the API server's `services/<svc>:<port>/proxy` endpoint, the only
-// path this host-networked agent has to the cluster (docs/networking.md).
+// path this host-networked agent has to the cluster (docs/deploy/providers/libvirt.md).
 //
 // It is stateless like the rest of the agent: the request carries its own admin kubeconfig (base64
 // header) and target service (headers), from which a per-request transport is built. The incoming

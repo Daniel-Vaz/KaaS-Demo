@@ -120,9 +120,9 @@ func newRiver(ctx context.Context, pool *pgxpool.Pool, rec *Reconciler, log *slo
 		// and add-ons with `helm --wait` (each up to 5m), and EnsureNodes uploads the cluster's base
 		// image over the libvirt connection, which is a multi-GB transfer over an SSH tunnel when
 		// KAAS_KVM_HOST is remote (KAAS_RECONCILE_JOB_TIMEOUT below exists because of exactly that -
-		// see docs/networking.md#remote-kvm-hosts). River's default job timeout would otherwise cut the
-		// reconcile short mid-step - an upload just restarts from zero on retry, which never converges
-		// if the timeout is shorter than the transfer takes.
+		// see docs/deploy/providers/libvirt.md#remote-kvm-hosts). River's default job timeout would
+		// otherwise cut the reconcile short mid-step - an upload just restarts from zero on retry, which
+		// never converges if the timeout is shorter than the transfer takes.
 		JobTimeout:           jobTimeout,
 		RescueStuckJobsAfter: jobTimeout + rescueSlack,
 		SoftStopTimeout:      grace,
