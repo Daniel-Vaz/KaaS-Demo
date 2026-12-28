@@ -62,6 +62,7 @@
       - gpg
     state: present
     update_cache: true
+    lock_timeout: 600 # Ubuntu's own updates start at first boot and hold the package lock for minutes
 
 - name: Generate default containerd config with systemd cgroups
   ansible.builtin.shell: |
@@ -106,6 +107,7 @@
       - "kubectl={{ k8s_version }}-*"
     state: present
     update_cache: true
+    lock_timeout: 600
     # The golden image holds kube* at its baked version; allow re-converging to the bundle's
     # version if a stock/mismatched image is used (a no-op when they already match).
     # allow_downgrade covers the case where the image was baked NEWER than the bundle pins
