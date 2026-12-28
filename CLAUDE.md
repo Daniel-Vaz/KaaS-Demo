@@ -369,6 +369,8 @@ answers to a different auth model:
   sets `X-Webauth-User`/`X-Webauth-Role` from the server-resolved actor (`accessTo`: view → `Viewer`,
   full → `Editor` - not Admin; "write on the cluster" is editing dashboards, not administering
   Grafana), and the add-on enables `[auth.proxy]` at install. No login screen, no shared password.
+  Grafana never demotes its **built-in administrator**, so that account needs a name no portal user can
+  have (`grafana.adminUser` in the catalog): left at `admin`, the platform's own admin was locked out.
   **These headers are trusted by Grafana, so the Proxier must delete any client-supplied copy before
   setting them** - otherwise a user forges their own role (same class as the `Origin` strip below).
   It is safe only because the tunnel is the sole network route in; production would also pin

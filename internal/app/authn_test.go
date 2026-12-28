@@ -701,3 +701,25 @@ func mustHash(t *testing.T, password string) string {
 	}
 	return h
 }
+
+// The tunnel signs every portal user in to Grafana under their own name, with the role the platform
+// gives them, and Grafana refuses to change the role of its built-in administrator. So that account
+// needs a name no portal user can have: under its default, "admin", the platform's own administrator was
+// the one person who could not get in.
+func TestGrafanaBuiltinAccountIsNoPortalUser(t *testing.T) {
+	a, _ := newPoolApp(t)
+	ad, ok := a.Catalog.Addon("kube-prometheus-stack")
+	if !ok {
+		t.Fatal("kube-prometheus-stack is not in the catalog")
+	}
+	name := ad.Values["grafana.adminUser"]
+	if name == "" || name == adminUsername() {
+		t.Fatalf("grafana.adminUser = %q, want a name of its own", name)
+	}
+	if _, err := validateUsername(name); err == nil {
+		t.Errorf("anyone can register %q", name)
+	}
+	if _, err := validateDirectoryUsername(name); err == nil {
+		t.Errorf("a directory account can be called %q", name)
+	}
+}

@@ -45,6 +45,7 @@
         "prometheus.prometheusSpec.resources.requests.memory": "400Mi",
         "prometheus.prometheusSpec.routePrefix": "/api/clusters/{{.ClusterID}}/proxy/prometheus",
         "prometheus.prometheusSpec.externalUrl": "http://localhost/api/clusters/{{.ClusterID}}/proxy/prometheus",
+        "grafana.adminUser": "kaas/builtin",
         "grafana.resources.requests.cpu": "50m",
         "grafana.resources.requests.memory": "128Mi",
         "grafana.grafana\\.ini.server.serve_from_sub_path": "true",
@@ -73,8 +74,8 @@
       "chart": "trivy-operator",
       "namespace": "trivy-system",
       "timeout": "8m",
-      "values": {
       "updateCRDs": true,
+      "values": {
         "trivy.ignoreUnfixed": "false",
         "trivy.resources.requests.cpu": "50m",
         "trivy.resources.requests.memory": "100Mi",
@@ -117,8 +118,8 @@
       "namespace": "envoy-gateway-system",
       "priority": -5,
       "timeout": "8m",
-      "establishCRDs": [
       "updateCRDs": true,
+      "establishCRDs": [
         "gatewayclasses.gateway.networking.k8s.io",
         "gateways.gateway.networking.k8s.io"
       ]
@@ -210,8 +211,8 @@
       ],
       "values": {
         "installCRDs": "true",
-        "serviceMonitor.enabled": "true"
         "crds.annotations.helm\\.sh/resource-policy": "keep",
+        "serviceMonitor.enabled": "true"
       }
     },
     {
@@ -260,9 +261,9 @@
       "repo": "https://kubernetes-sigs.github.io/external-dns/",
       "chart": "external-dns",
       "namespace": "externaldns-system",
+      "updateCRDs": true,
       "values": {
         "provider.name": "inmemory",
-      "updateCRDs": true,
         "policy": "sync",
         "registry": "txt",
         "txtOwnerId": "kaas-{{.ClusterID}}",
