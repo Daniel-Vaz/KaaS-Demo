@@ -125,6 +125,11 @@ func (m *Manager) Install(ctx context.Context, c *domain.Cluster, a domain.Addon
 			return err
 		}
 	}
+	if entry.CRDsFrom != "" {
+		if err := m.borrowCRDs(ctx, c, entry.CRDsFrom, kcPath, emit); err != nil {
+			return fmt.Errorf("install the CRDs %q needs from %q: %w", a.Name, entry.CRDsFrom, err)
+		}
+	}
 	if entry.UpdateCRDs {
 		if err := m.updateCRDs(ctx, entry, a.Version, kcPath, emit); err != nil {
 			return fmt.Errorf("update the CRDs of %q: %w", a.Name, err)
@@ -180,6 +185,34 @@ func (m *Manager) updateCRDs(ctx context.Context, entry catalog.Addon, version, 
 	emit(fmt.Sprintf("brought %d CRDs to version %s", len(names), version))
 	// Helm finds them all present now, so it no longer waits for them itself.
 	return m.awaitCRDsEstablished(ctx, names, kcPath, emit)
+}
+
+// borrowCRDs installs the CRDs of an add-on the cluster does not have, for another whose chart creates
+// objects of those kinds (catalog.Addon.CRDsFrom). Without them Helm rejects that chart outright - "no
+// matches for kind ServiceMonitor" - so a cluster created without the monitoring stack could not have
+// most of the other add-ons either, and retried them forever.
+//
+// Turning the objects off for such a cluster would be the alternative, and the wrong one: monitoring
+// can be added later, and nothing would ever go back to publish them.
+//
+// CRDs that are there already are left alone. They are the add-on's own, which keeps them current, or
+// were left by it, or borrowed before.
+func (m *Manager) borrowCRDs(ctx context.Context, c *domain.Cluster, from, kcPath string, emit func(string)) error {
+	entry, ok := m.cfg.Catalog.Addon(from)
+	if !ok {
+		return fmt.Errorf("helm: add-on %q not in catalog", from)
+	}
+	// silent: finding them missing is an answer, not an error to show.
+	if _, err := procstream.Capture(ctx, "", os.Environ(), func(string) {}, m.cfg.KubectlBin,
+		append([]string{"get", "crd", "-o", "name", "--kubeconfig", kcPath}, entry.EstablishCRDs...)...); err == nil {
+		return nil
+	}
+	version := entry.Version
+	if b, ok := m.cfg.Catalog.Bundle(c.Bundle); ok && b.Addons[from] != "" {
+		version = b.Addons[from]
+	}
+	emit(fmt.Sprintf("%s is not on this cluster - installing only its CRDs", from))
+	return m.updateCRDs(ctx, entry, version, kcPath, emit)
 }
 
 // awaitCRDsEstablished blocks until each named CRD (fully-qualified `plural.group`) reaches its

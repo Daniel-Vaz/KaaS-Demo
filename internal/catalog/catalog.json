@@ -63,7 +63,7 @@
         "alertmanager.alertmanagerSpec.externalUrl": "http://localhost/api/clusters/{{.ClusterID}}/proxy/alertmanager"
       }
     },
-    { "name": "metrics-server", "type": "addon", "version": "3.14.0", "status": "supported", "repo": "https://kubernetes-sigs.github.io/metrics-server", "chart": "metrics-server", "description": "Cluster-wide resource metrics (CPU/memory) that power `kubectl top` and the Horizontal Pod Autoscaler.", "values": { "args[0]": "--kubelet-insecure-tls", "metrics.enabled": "true", "serviceMonitor.enabled": "true" } },
+    { "name": "metrics-server", "type": "addon", "version": "3.14.0", "status": "supported", "repo": "https://kubernetes-sigs.github.io/metrics-server", "chart": "metrics-server", "crdsFrom": "kube-prometheus-stack", "description": "Cluster-wide resource metrics (CPU/memory) that power `kubectl top` and the Horizontal Pod Autoscaler.", "values": { "args[0]": "--kubelet-insecure-tls", "metrics.enabled": "true", "serviceMonitor.enabled": "true" } },
     {
       "name": "trivy-operator",
       "description": "Continuously scans in-cluster workloads and images for vulnerabilities, misconfigurations, exposed secrets, and RBAC risks, writing findings back as CRDs. Powers the Security page.",
@@ -75,6 +75,7 @@
       "namespace": "trivy-system",
       "timeout": "8m",
       "updateCRDs": true,
+      "crdsFrom": "kube-prometheus-stack",
       "values": {
         "trivy.ignoreUnfixed": "false",
         "trivy.resources.requests.cpu": "50m",
@@ -101,6 +102,7 @@
         "ipaddresspools.metallb.io",
         "l2advertisements.metallb.io"
       ],
+      "crdsFrom": "kube-prometheus-stack",
       "values": {
         "prometheus.serviceMonitor.enabled": "true",
         "prometheus.serviceAccount": "kube-prometheus-stack-prometheus",
@@ -190,6 +192,7 @@
       "repo": "https://sustainable-computing-io.github.io/kepler-helm-chart",
       "chart": "kepler",
       "namespace": "kepler-system",
+      "crdsFrom": "kube-prometheus-stack",
       "values": {
         "serviceMonitor.enabled": "true"
       }
@@ -209,6 +212,7 @@
         "clustersecretstores.external-secrets.io",
         "externalsecrets.external-secrets.io"
       ],
+      "crdsFrom": "kube-prometheus-stack",
       "values": {
         "installCRDs": "true",
         "crds.annotations.helm\\.sh/resource-policy": "keep",
@@ -246,6 +250,7 @@
         "clusterissuers.cert-manager.io",
         "certificates.cert-manager.io"
       ],
+      "crdsFrom": "kube-prometheus-stack",
       "values": {
         "crds.enabled": "true",
         "prometheus.enabled": "true",
@@ -262,6 +267,7 @@
       "chart": "external-dns",
       "namespace": "externaldns-system",
       "updateCRDs": true,
+      "crdsFrom": "kube-prometheus-stack",
       "values": {
         "provider.name": "inmemory",
         "policy": "sync",

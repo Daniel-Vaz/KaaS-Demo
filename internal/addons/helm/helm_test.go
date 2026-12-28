@@ -181,6 +181,9 @@ func TestHelmArgsNoValues(t *testing.T) {
 // be at the new version before the new controller starts, and only ever come from an add-on the catalog
 // marks for it: not from one whose list includes another add-on's CRDs, and never from a tenant's chart.
 // (The stand-in has no CRDs for external-dns, which is not an error.)
+//
+// An add-on that publishes a ServiceMonitor also needs the monitoring stack's CRDs, at the version its
+// bundle pins, on a cluster that does not have them - and must leave them alone on one that does.
 func TestCRDsAreUpdatedBeforeTheChart(t *testing.T) {
 	dir := t.TempDir()
 	calls := filepath.Join(dir, "calls")
@@ -195,12 +198,16 @@ func TestCRDsAreUpdatedBeforeTheChart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	bundle, _ := cat.Bundle("2026.1")
+	pinned := bundle.Addons["kube-prometheus-stack"]
+	monitoring := filepath.Join(dir, "monitoring") // exists = the cluster has the monitoring stack's CRDs
 	m, err := New(Config{
 		Bin: stub("helm", `case "$1 $2" in
-"show crds") echo "helm show crds $3" >>`+calls+`; [ "$3" = external-dns ] || echo "the CRDs" ;;
+"show crds") echo "helm show crds $3 $7" >>`+calls+`; [ "$3" = external-dns ] || echo "the CRDs" ;;
 "upgrade "*) echo "helm upgrade" >>`+calls+` ;;
 esac`),
 		KubectlBin: stub("kubectl", `case "$1" in
+get) [ "$2 $3 $4" = "crd -o name" ] && [ -e `+monitoring+` ] ;;
 apply) echo "kubectl apply $(cat)" >>`+calls+`; echo customresourcedefinition.apiextensions.k8s.io/things.example.com ;;
 wait) echo "kubectl wait" >>`+calls+` ;;
 esac`),
@@ -211,20 +218,32 @@ esac`),
 	}
 	t.Setenv("HOME", dir) // the discovery cache Install clears lives there
 
+	borrowed := []string{"helm show crds kube-prometheus-stack " + pinned, "kubectl apply the CRDs", "kubectl wait"}
 	for _, tc := range []struct {
-		addon domain.Addon
-		want  []string
+		name       string
+		addon      domain.Addon
+		monitoring bool
+		want       []string
 	}{
-		{domain.Addon{Name: "trivy-operator", Version: "1"},
-			[]string{"helm show crds trivy-operator", "kubectl apply the CRDs", "kubectl wait", "helm upgrade"}},
-		{domain.Addon{Name: "external-dns", Version: "1"}, []string{"helm show crds external-dns", "helm upgrade"}},
-		{domain.Addon{Name: "openebs", Version: "1"}, []string{"helm upgrade"}},
-		{domain.Addon{Name: "mine", Version: "1", CatalogID: "cc-1", Chart: "mine", Repo: "https://example.com"},
+		{"updates its own", domain.Addon{Name: "trivy-operator", Version: "1"}, true,
+			[]string{"helm show crds trivy-operator 1", "kubectl apply the CRDs", "kubectl wait", "helm upgrade"}},
+		{"has none of its own", domain.Addon{Name: "external-dns", Version: "1"}, true, []string{"helm show crds external-dns 1", "helm upgrade"}},
+		{"lists another add-on's", domain.Addon{Name: "openebs", Version: "1"}, false, []string{"helm upgrade"}},
+		{"a tenant's chart", domain.Addon{Name: "mine", Version: "1", CatalogID: "cc-1", Chart: "mine", Repo: "https://example.com"}, false,
 			[]string{"helm upgrade"}},
+		{"publishes metrics, with monitoring", domain.Addon{Name: "metrics-server", Version: "1"}, true, []string{"helm upgrade"}},
+		{"publishes metrics, without monitoring", domain.Addon{Name: "metrics-server", Version: "1"}, false, append(borrowed, "helm upgrade")},
+		{"the monitoring stack itself", domain.Addon{Name: "kube-prometheus-stack", Version: "1"}, false,
+			[]string{"helm show crds kube-prometheus-stack 1", "kubectl apply the CRDs", "kubectl wait", "helm upgrade", "kubectl wait"}},
 	} {
-		t.Run(tc.addon.Name, func(t *testing.T) {
-			_ = os.Remove(calls)
-			if err := m.Install(context.Background(), &domain.Cluster{ID: "c1"}, tc.addon, []byte("kubeconfig")); err != nil {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _ = os.Remove(calls), os.Remove(monitoring)
+			if tc.monitoring {
+				if err := os.WriteFile(monitoring, nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := m.Install(context.Background(), &domain.Cluster{ID: "c1", Bundle: "2026.1"}, tc.addon, []byte("kubeconfig")); err != nil {
 				t.Fatal(err)
 			}
 			got, _ := os.ReadFile(calls)

@@ -101,7 +101,10 @@ act** - a repairer without those is a cluster shredder.
   changes: every wiring step already gates on its own add-on being installed
   (`reconcileGatewayWiring`, `reconcileMonitoringWiring`, `reconcileVaultWiring`, `reconcileDNSWiring`,
   and the per-worker Longhorn disk), so this lifts an admission-time restriction and adds no new
-  tolerance.
+  tolerance. The one thing the add-ons do need from each other is a resource type: most publish a
+  `ServiceMonitor`, a kind only the monitoring stack brings, and Helm rejects their charts without it. So
+  the catalog says which (`crdsFrom`) and the Helm manager installs that stack's **CRDs alone** where they
+  are missing - rather than turning the metrics off, which nothing would undo when monitoring is added later.
 - **Custom catalogs:** per-user, self-defined Helm-chart add-ons (`internal/domain.CustomCatalog`,
   `internal/app/customcatalog.go`) - the tenant-facing counterpart to the built-in catalog, owned and
   group-shared like clusters. Selecting one onto a cluster copies its chart definition into the

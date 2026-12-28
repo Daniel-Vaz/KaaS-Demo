@@ -83,6 +83,13 @@ type Addon struct {
 	// unless a listed CRD belongs to another add-on: the command includes disabled sub-charts, and
 	// openebs lists the monitoring stack's that way. See internal/addons/helm.updateCRDs.
 	UpdateCRDs bool `json:"updateCRDs,omitempty"`
+	// CRDsFrom names the add-on whose CRDs this one cannot be installed without, because its chart
+	// creates objects of those kinds: the ServiceMonitor that gets its metrics scraped, which only
+	// kube-prometheus-stack brings. A cluster need not have that add-on, so the helm manager then installs
+	// its CRDs and nothing else of it. The objects do nothing until the operator behind them arrives,
+	// and are picked up the moment it does. The named add-on must keep its CRDs in crds/ (UpdateCRDs)
+	// and list the ones that matter (EstablishCRDs). See internal/addons/helm.borrowCRDs.
+	CRDsFrom string `json:"crdsFrom,omitempty"`
 }
 
 // Bundle is a named, coherent release: one OS + one Kubernetes + one CNI + pinned add-on
@@ -341,6 +348,11 @@ func (c *Catalog) validate() error {
 			return fmt.Errorf("addon %q: bad status %q", a.Name, a.Status)
 		}
 		addonSet[a.Name] = a
+	}
+	for _, a := range c.Addons {
+		if from := addonSet[a.CRDsFrom]; a.CRDsFrom != "" && !(from.UpdateCRDs && len(from.EstablishCRDs) > 0) {
+			return fmt.Errorf("addon %q: crdsFrom %q is not an add-on with updateCRDs and establishCRDs", a.Name, a.CRDsFrom)
+		}
 	}
 	bundleSet := map[string]bool{}
 	for _, b := range c.Bundles {
