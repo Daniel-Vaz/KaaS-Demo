@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -240,5 +241,32 @@ func TestListManagedSeesOnlyItsOwnWorkspaces(t *testing.T) {
 	}
 	if !slices.Equal(managed, []string{"px-cluster"}) {
 		t.Fatalf("ListManaged = %v, want only [px-cluster]", managed)
+	}
+}
+
+// A template re-baked under the same name is a different template to the backend, and cloning from a
+// different template means a new VM. The module has to ignore that for VMs that exist, and to record
+// what each was cloned from so a rolling upgrade can still ask for the rebuild. The plan check guards
+// resources by name, so those have to be the module's own.
+func TestModuleNeverRebuildsAVMForItsTemplate(t *testing.T) {
+	p, err := New(testConfig(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile("../../../infra/proxmox/main.tf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	module := string(b)
+	for _, r := range append(p.run.Machines, append(p.run.DataDisks, "terraform_data.node_image")...) {
+		typ, name, _ := strings.Cut(r, ".")
+		if !strings.Contains(module, `resource "`+typ+`" "`+name+`"`) {
+			t.Errorf("infra/proxmox declares no %s", r)
+		}
+	}
+	_, vm, _ := strings.Cut(module, `resource "proxmox_virtual_environment_vm" "node"`)
+	vm, _, _ = strings.Cut(vm, "\n}\n")
+	if _, ignored, _ := strings.Cut(vm, "ignore_changes = ["); !regexp.MustCompile(`(?m)^\s*clone\b|^clone\b`).MatchString(strings.Split(ignored, "]")[0]) {
+		t.Error("the node's clone source is not in ignore_changes: re-baking a template would rebuild every VM made from it")
 	}
 }

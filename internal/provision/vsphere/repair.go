@@ -24,7 +24,7 @@ func (p *Provisioner) ReplaceNode(ctx context.Context, clusterID, vmName string)
 	// for_each is keyed on the node name (infra/vsphere/main.tf), so the address is stable across
 	// scale operations - a count index would shift under every node added or removed.
 	addr := fmt.Sprintf("vsphere_virtual_machine.node[%q]", vmName)
-	_, err = p.run.ApplyReplacing(ctx, ws, clusterID, []string{addr})
+	_, err = p.run.ApplyReplacing(ctx, ws, clusterID, vmName, []string{addr})
 	return err
 }
 

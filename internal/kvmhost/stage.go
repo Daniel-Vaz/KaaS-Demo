@@ -7,15 +7,17 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// StageImage makes the golden image at localPath available as a volume named name in the
-// hypervisor's storage pool, uploading it only if it isn't already there, and returns the PATH it
-// lives at on the hypervisor. It is the remote-KVM replacement for letting the OpenTofu libvirt
-// provider import the image itself.
+// StageImage makes the golden image at localPath available as a volume in the hypervisor's storage
+// pool, uploading it only if it isn't already there, and returns the PATH it lives at on the
+// hypervisor. The volume is called name, or - for an image re-baked under a name already taken - name
+// with the new image's size worked in (rebakedName). It is the remote-KVM replacement for letting the
+// OpenTofu libvirt provider import the image itself.
 //
 // The path, not just the name, is what the caller needs: the libvirt module backs each node's root
 // volume onto it (`backing_store.path`), and only this side of the seam knows where the pool
@@ -29,6 +31,11 @@ import (
 //
 // Idempotent, which is what lets the reconcile loop simply retry it: an image whose staged size
 // already matches the local file is left alone.
+//
+// A staged image is never overwritten. Every node cloned from it is a copy-on-write disk that reads
+// all unchanged blocks from that very file, so putting a re-baked image in its place corrupts the root
+// disk of every one of them. Uploads are renamed into place whole (upload), so a different size can
+// only mean a different image, never a transfer that was cut short.
 //
 // Shortcuts, deliberate: the transfer is a plain `cat` over SSH into the pool's directory (so this
 // assumes a dir-backed pool, which is what libvirt's `default` is) and is not resumable - an
@@ -48,14 +55,17 @@ func (h *Host) StageImage(ctx context.Context, pool, name, localPath string, emi
 	if err != nil {
 		return "", err
 	}
+	if staged >= 0 && staged != size {
+		original := name
+		name = rebakedName(name, size)
+		emit(fmt.Sprintf("golden image %s was rebuilt since it was staged on KVM host %s - staging the new one as %s, and leaving the old one to the nodes that run on it", original, h.Addr, name))
+		if remotePath, staged, err = h.stagedImage(ctx, pool, name); err != nil {
+			return "", err
+		}
+	}
 	if staged == size {
 		emit(fmt.Sprintf("golden image %s already staged on KVM host %s (%s) - skipping upload", name, h.Addr, humanSize(size)))
 		return remotePath, nil
-	}
-	if staged >= 0 {
-		// A size mismatch means a previous upload was cut short (or the image was rebuilt); re-upload
-		// over it rather than booting VMs from a truncated qcow2.
-		emit(fmt.Sprintf("golden image %s on KVM host is %s, expected %s - re-uploading", name, humanSize(staged), humanSize(size)))
 	}
 
 	emit(fmt.Sprintf("uploading golden image %s (%s) to KVM host %s - this happens once per image; every later cluster clones it with no upload", name, humanSize(size), h.Addr))
@@ -125,6 +135,12 @@ virsh -c qemu:///system pool-refresh "$1" >/dev/null`
 		return fmt.Errorf("kvmhost: upload golden image %q to %s: %w", name, h.Addr, err)
 	}
 	return nil
+}
+
+// rebakedName is what an image re-baked under an already staged name is staged as.
+func rebakedName(name string, size int64) string {
+	ext := filepath.Ext(name)
+	return fmt.Sprintf("%s-%d%s", strings.TrimSuffix(name, ext), size, ext)
 }
 
 // uploadID is a short random tag distinguishing concurrent uploads of the same image.

@@ -86,6 +86,8 @@ func New(cfg Config) (*Provisioner, error) {
 		Bin:       cfg.Bin,
 		ModuleDir: cfg.ModuleDir,
 		WorkDir:   cfg.WorkDir,
+		Machines:  []string{"vsphere_virtual_machine.node"},
+		DataDisks: []string{"vsphere_virtual_disk.extra"},
 		// Credentials reach the provider through the environment, so they never land in the
 		// workspace's terraform.tfvars.json (which outlives the process, on disk).
 		ExtraEnv: []string{
@@ -196,7 +198,12 @@ func (p *Provisioner) EnsureNodes(ctx context.Context, clusterID string, netSpec
 	if err := p.run.WriteVars(ws, v); err != nil {
 		return nil, fmt.Errorf("vsphere: write vars: %w", err)
 	}
-	return p.run.Apply(ctx, ws, clusterID)
+	// The module ignores a new clone source on a VM that exists, so a rebuild has to be asked for.
+	rebuild, err := p.run.RebuildAddrs(ws, specs)
+	if err != nil {
+		return nil, fmt.Errorf("vsphere: %w", err)
+	}
+	return p.run.Apply(ctx, ws, clusterID, specs, rebuild...)
 }
 
 func (p *Provisioner) DestroyCluster(ctx context.Context, clusterID string) error {

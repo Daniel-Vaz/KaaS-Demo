@@ -13,6 +13,7 @@ package tofu
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
@@ -77,6 +78,8 @@ func New(cfg Config) (*Provisioner, error) {
 		Bin:       cfg.Bin,
 		ModuleDir: cfg.ModuleDir,
 		WorkDir:   cfg.WorkDir,
+		Machines:  []string{"libvirt_domain.node", "libvirt_volume.node"},
+		DataDisks: []string{"libvirt_volume.extra"},
 		Events:    cfg.Events,
 		Log:       cfg.Log,
 	}}, nil
@@ -118,14 +121,22 @@ func (p *Provisioner) EnsureNodes(ctx context.Context, clusterID string, netSpec
 	if err != nil {
 		return nil, fmt.Errorf("tofu: %w", err)
 	}
+	st, err := p.run.State(ws)
+	if err != nil {
+		return nil, fmt.Errorf("tofu: %w", err)
+	}
+	images, err := p.images(clusterID, specs, st)
+	if err != nil {
+		return nil, fmt.Errorf("tofu: %w", err)
+	}
 	// With a remote hypervisor the images must already be in its pool before apply - the module backs
 	// node volumes onto them by path and imports nothing. Idempotent, and the only slow part of a
 	// first run. Locally this is a no-op and the map comes back empty.
-	staged, err := p.stageImages(ctx, clusterID, specs)
+	staged, err := p.stageImages(ctx, clusterID, images)
 	if err != nil {
 		return nil, err
 	}
-	if err := p.run.WriteVars(ws, p.vars(clusterID, netSpec, specs, staged)); err != nil {
+	if err := p.run.WriteVars(ws, p.vars(clusterID, netSpec, specs, images, staged)); err != nil {
 		return nil, fmt.Errorf("tofu: write vars: %w", err)
 	}
 	// Extra-disk attachment is converged out of band (the module marks the domain's disk list
@@ -137,7 +148,7 @@ func (p *Provisioner) EnsureNodes(ctx context.Context, clusterID string, netSpec
 	if err := p.detachRemovedDisks(ctx, clusterID, ws, specs); err != nil {
 		return nil, fmt.Errorf("tofu: detach disks: %w", err)
 	}
-	nodes, err := p.run.Apply(ctx, ws, clusterID)
+	nodes, err := p.run.Apply(ctx, ws, clusterID, specs)
 	if err != nil {
 		return nil, err
 	}
@@ -162,10 +173,101 @@ func (p *Provisioner) ListManaged(ctx context.Context) ([]string, error) {
 	return p.run.ListManaged(ctx)
 }
 
+// nodeImage is where one node's root disk is cloned from.
+type nodeImage struct {
+	path string // "" = the module's base_image fallback
+	// cloned is set for a node in service: path is then what its disk already backs onto, exactly as the
+	// module was given it when the node was created - on a remote hypervisor, a path in its pool.
+	cloned bool
+}
+
+// images resolves the image of every node, by VM name.
+//
+// A node in service keeps what its root disk was really cloned from, read back from the OpenTofu state
+// rather than resolved from the image's name again. The answer to that lookup changes under a running
+// node: an image missing when the node was created, and baked since, now resolves; one deleted since
+// falls back to the base image. The module sees a different path either way, and a different path is a
+// different disk - it would rebuild the node over a file that has nothing to do with it.
+func (p *Provisioner) images(clusterID string, specs []provision.NodeSpec, st tofurunner.State) (map[string]nodeImage, error) {
+	cloned, err := clonedFrom(st)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]nodeImage, len(specs))
+	for _, s := range specs {
+		if path := cloned[s.VMName]; path != "" && s.InService {
+			out[s.VMName] = nodeImage{path: path, cloned: true}
+			continue
+		}
+		path := p.resolveImage(s.Image)
+		// Make image resolution visible in the timeline: whether a node boots its per-version golden
+		// image or falls back to the single base image is the difference between an OS upgrade that
+		// works and one that silently keeps the old OS. A fallback where a specific image WAS wanted
+		// is a warning - the node will not be on the OS the store records.
+		switch {
+		case s.Image != "" && path == "":
+			p.run.Emit(clusterID, "warn", fmt.Sprintf("node %s: golden image %q not found under KAAS_IMAGE_DIR=%q - falling back to base image %s (OS will NOT change)", s.VMName, s.Image, p.cfg.ImageDir, p.cfg.BaseImage))
+		case path != "":
+			p.run.Emit(clusterID, "info", fmt.Sprintf("node %s: using golden image %s", s.VMName, path))
+		}
+		out[s.VMName] = nodeImage{path: path}
+	}
+	return out, nil
+}
+
+// volume is the part of a libvirt_volume's recorded attributes that matters here.
+type volume struct {
+	Name         string `json:"name"`
+	Path         string `json:"path"`
+	BackingStore struct {
+		Path string `json:"path"`
+	} `json:"backing_store"`
+}
+
+// volumes reads one of the module's libvirt_volume resources out of the OpenTofu state, by key.
+func volumes(st tofurunner.State, resource string) (map[string]volume, error) {
+	out := map[string]volume{}
+	for key, raw := range st.Instances("libvirt_volume", resource) {
+		var v volume
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return nil, fmt.Errorf("read libvirt_volume.%s[%q] from the tofu state: %w", resource, key, err)
+		}
+		out[key] = v
+	}
+	return out, nil
+}
+
+// clonedFrom reads which image each node's root disk was cloned from out of the OpenTofu state, in the
+// form the module takes it. The disk itself names the volume it backs onto: an image the provider
+// imported for this cluster (libvirt_volume.base, keyed by the path it was imported from), or - when
+// the images are preloaded - the image itself.
+func clonedFrom(st tofurunner.State) (map[string]string, error) {
+	bases, err := volumes(st, "base")
+	if err != nil {
+		return nil, err
+	}
+	nodes, err := volumes(st, "node")
+	if err != nil {
+		return nil, err
+	}
+	imported := make(map[string]string, len(bases))
+	for image, v := range bases {
+		imported[v.Path] = image
+	}
+	out := make(map[string]string, len(nodes))
+	for vm, v := range nodes {
+		out[vm] = v.BackingStore.Path
+		if image, ok := imported[v.BackingStore.Path]; ok {
+			out[vm] = image
+		}
+	}
+	return out, nil
+}
+
 // vars renders the module's inputs. staged maps a LOCAL golden-image path to the path the same image
 // occupies in the hypervisor's pool; it is empty for a local hypervisor, where the images the module
 // sees are the local paths and the provider imports them itself.
-func (p *Provisioner) vars(clusterID string, netSpec provision.NetworkSpec, specs []provision.NodeSpec, staged map[string]string) tfvars {
+func (p *Provisioner) vars(clusterID string, netSpec provision.NetworkSpec, specs []provision.NodeSpec, images map[string]nodeImage, staged map[string]string) tfvars {
 	mode := netSpec.Mode
 	if mode == "" {
 		mode = "nat"
@@ -189,35 +291,25 @@ func (p *Provisioner) vars(clusterID string, netSpec provision.NetworkSpec, spec
 		SSHAuthorizedKey: strings.TrimSpace(p.cfg.SSHPublicKey),
 	}
 	for _, s := range specs {
-		img := p.resolveImage(s.Image)
-		// Make image resolution visible in the timeline: whether a node boots its per-version golden
-		// image or falls back to the single base image is the difference between an OS upgrade that
-		// works and one that silently keeps the old OS. A fallback where a specific image WAS wanted
-		// is a warning - the node will not be on the OS the store records.
-		switch {
-		case s.Image != "" && img == "":
-			p.run.Emit(clusterID, "warn", fmt.Sprintf("node %s: golden image %q not found under KAAS_IMAGE_DIR=%q - falling back to base image %s (OS will NOT change)", s.VMName, s.Image, p.cfg.ImageDir, p.cfg.BaseImage))
-		case img != "":
-			p.run.Emit(clusterID, "info", fmt.Sprintf("node %s: using golden image %s", s.VMName, img))
-		}
+		img := images[s.VMName]
 		disks := make([]tfvDisk, 0, len(s.Disks))
 		for _, d := range s.Disks {
 			disks = append(disks, tfvDisk{Name: d.Name, SizeGB: d.SizeGB, WWN: d.WWN})
 		}
 		// An unresolved image stays empty so the module applies its own base_image fallback; a
 		// resolved one is translated to the hypervisor's copy when there is one.
-		if img != "" {
-			img = remote(img)
+		if img.path != "" && !img.cloned {
+			img.path = remote(img.path)
 		}
 		v.Nodes = append(v.Nodes, tfvNode{
 			Name: s.VMName, Role: string(s.Role), CPUs: s.CPUs, MemMB: s.MemMB, DiskGB: s.DiskGB,
-			Image: img, ExtraDisks: disks,
+			Image: img.path, ExtraDisks: disks,
 		})
 	}
 	return v
 }
 
-// stageImages uploads every distinct golden image this cluster's nodes need into the hypervisor's
+// stageImages uploads every distinct golden image this cluster's new nodes need into the hypervisor's
 // storage pool, and returns local path → hypervisor path for each. A no-op without a Stager (the
 // local hypervisor, where the provider imports images itself over the unix socket), which returns an
 // empty map - and an empty map is what makes vars' translation the identity there.
@@ -225,13 +317,16 @@ func (p *Provisioner) vars(clusterID string, netSpec provision.NetworkSpec, spec
 // Each image is staged once for the whole platform, not once per cluster: the second cluster to use
 // an image finds it already there and provisions with no upload at all. Idempotent, so a reconcile
 // retry after a failed/killed upload simply resumes the work by redoing it.
-func (p *Provisioner) stageImages(ctx context.Context, clusterID string, specs []provision.NodeSpec) (map[string]string, error) {
+func (p *Provisioner) stageImages(ctx context.Context, clusterID string, images map[string]nodeImage) (map[string]string, error) {
 	if p.cfg.Stager == nil {
 		return nil, nil
 	}
 	staged := map[string]string{}
-	for _, s := range specs {
-		path := p.resolveImage(s.Image)
+	for _, img := range images {
+		if img.cloned {
+			continue // its disk backs onto a copy that is already there
+		}
+		path := img.path
 		if path == "" {
 			path = p.cfg.BaseImage // same fallback the module applies to an empty node image
 		}

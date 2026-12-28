@@ -978,9 +978,9 @@ ordinary outcome of repairing a broken thing, and returning it would hand the jo
 re-running the same rung outside the policy that decided it was due.
 
 `provision.NodeReplacer` is the one genuinely new mechanism. `EnsureNodes` is *converge*, so a VM that
-exists but is broken already matches its spec; the OS upgrade only sidesteps this because a changed
-image forces the root volume's replacement (on libvirt, via the `terraform_data.node_volume_shape`
-trigger the module carries - see below). It is implemented as `tofu apply -replace`, and on libvirt it
+exists but is broken already matches its spec; the OS upgrade only sidesteps this because the node's
+image changes, which `NodeSpec.Rebuild` lets it act on (see *Infrastructure providers*). It is
+implemented as `tofu apply -replace`, and on libvirt it
 names the **root volume as well as the domain** - replacing the domain alone re-attaches the same copy-on-write root
 disk, repairing nothing - while deliberately **excluding the extra disks**, which hold the node's data
 and its Longhorn replicas. That extra-disk preservation is now **uniform across all three providers**,
@@ -1103,6 +1103,22 @@ Where they differ, and what is load-bearing:
   (no suffix) on vSphere and Proxmox, built by `make golden-image-{vsphere,proxmox}` from the same
   `ansible/playbooks/golden-image.yml`. On Proxmox the module resolves the template NAME → numeric
   vm_id (a `proxmox_virtual_environment_vms` data lookup) to clone it.
+- **A node keeps the image it was cloned from.** An in-place Kubernetes upgrade moves the cluster's
+  version and touches no VM, so the cluster's current image is what a NEW node gets and nothing more:
+  `nodeSpecs` hands an existing node its own (`Node.Image`) and marks it `InService`, and only
+  `replaceNode` says otherwise (`NodeSpec.Rebuild`), about one node at a time. Every module rebuilds a VM
+  whose clone source changed, and OpenTofu plans all of a cluster's nodes in one go - so handing them all
+  the new image made the first edit after an upgrade destroy the whole cluster, sole control plane
+  included. The name is not enough on its own, because what it leads to moves too: libvirt reads each
+  disk's real backing image from the OpenTofu state (an image baked, or deleted, since the node was
+  created resolves differently), an image staged on a remote KVM host is never overwritten (running
+  disks are copy-on-write over that very file), and vSphere/Proxmox ignore `clone` on a VM that exists
+  (a template re-baked under the same name gets a new UUID / vm_id), so there a rebuild is requested
+  with `-replace`.
+- **No apply may destroy what is in service.** `tofurunner` plans, checks the plan and applies exactly
+  the plan it checked: one that would replace an `InService` node's VM or root disk, or re-create an
+  extra disk, is refused before anything is touched (`checkPlan`). The point above is why it should never
+  fire; this is what makes the next way of getting that wrong a failed step instead of a lost cluster.
 - **Extra disks (`NodeDisk`).** Stable device identity comes from a platform-minted `WWN` on KVM
   (pinned on the virtual disk) and Proxmox (set as the disk **serial** → `/dev/disk/by-id/scsi-…`),
   both known up front; vSphere reads back the VMDK UUID (`DeviceID`). One `node_disks` Ansible role

@@ -52,7 +52,15 @@ type NodeSpec struct {
 	CPUs   int
 	MemMB  int
 	DiskGB int
-	Image  string // golden image
+	// Image is the golden image the VM is cloned from. For a node that already exists it is the image it
+	// WAS cloned from, which an in-place Kubernetes upgrade leaves behind the cluster's current one.
+	Image string
+	// InService marks a VM the cluster is already running on. It must come out of EnsureNodes as the
+	// same machine, root disk included, whatever has happened to the golden images since.
+	InService bool
+	// Rebuild asks for an existing VM to be destroyed and re-created from Image. Never set together with
+	// InService. A VM already re-created from Image by an earlier attempt satisfies it.
+	Rebuild bool
 	// IP is the address the node MUST come up on, pre-allocated by the platform (vsphere static
 	// mode; see internal/netpool.AllocateStatic). Empty means the network's DHCP assigns it.
 	IP string
@@ -185,9 +193,9 @@ type NodePowerer interface {
 //
 // It exists because EnsureNodes cannot express this. EnsureNodes is CONVERGE - it creates what is
 // missing and returns the full set - so a VM that exists but is broken is, to it, already correct.
-// The rolling OS upgrade sidesteps the problem by changing the node's image, which the providers
-// treat as ForceNew and replace on their own; a repair rebuilds a node onto the SAME image it is
-// already running, so nothing about the desired state has changed and nothing would happen.
+// The rolling OS upgrade does go through it, because a node's image changes and NodeSpec.Rebuild says
+// so; a repair rebuilds a node onto the SAME image it is already running, so nothing about the desired
+// state has changed and nothing would happen.
 //
 // Implementations must replace the node's ROOT VOLUME as well as its VM. Replacing the VM alone
 // re-attaches the same copy-on-write root disk, which repairs precisely nothing if the fault is a

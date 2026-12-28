@@ -131,6 +131,21 @@ qm template 9000
 On a **static-only** node network (no DHCP), set `KAAS_PROXMOX_BUILD_IP` to a free address on the node
 network so the build VM can reach the internet. See the [Proxmox provider guide](providers/proxmox.md).
 
+## Rebuilding or removing an image
+
+A node keeps the image it was created from for as long as it lives. An in-place Kubernetes upgrade
+updates the software on the node, not the image underneath it. So a newly built image only reaches nodes
+created after it: a new cluster, an added worker, or a node rebuilt by an OS upgrade.
+
+- **Rebuilding an image under the same name is safe.** `make` skips an image that already exists, so
+  remove the old one first. Existing nodes are not affected.
+- **Keep an image while any node created from it exists.** Automatic repair needs it to rebuild a broken
+  node, and on vSphere and Proxmox the template is looked up by name on every change to the cluster. If
+  one is missing, build it again under the same name.
+- **On a [remote KVM host](providers/libvirt.md), never delete a staged image by hand** while nodes
+  created from it exist: their disks read from that file. The platform stages a rebuilt image next to the
+  old one instead of over it.
+
 ## Building without `make`
 
 Run Packer directly (PATH often shadows HashiCorp packer with cracklib's `/usr/sbin/packer`):

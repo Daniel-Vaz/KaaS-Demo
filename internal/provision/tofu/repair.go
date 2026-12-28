@@ -95,7 +95,7 @@ func (p *Provisioner) ReplaceNode(ctx context.Context, clusterID, vmName string)
 	if err := p.detachDisksForNode(ctx, clusterID, vmName); err != nil {
 		return fmt.Errorf("tofu: detach disks before replace: %w", err)
 	}
-	if _, err := p.run.ApplyReplacing(ctx, ws, clusterID, addrs); err != nil {
+	if _, err := p.run.ApplyReplacing(ctx, ws, clusterID, vmName, addrs); err != nil {
 		return err
 	}
 	if err := p.attachNewDisks(ctx, clusterID, ws, nil); err != nil {

@@ -1128,10 +1128,10 @@ func (r *Reconciler) rollOneNode(ctx context.Context, c *domain.Cluster, targetI
 // re-adoption - is identical, and a repair path that reimplemented it would be a second, far less
 // exercised way to destroy a node.
 //
-// `force` is the difference. An upgrade changes the node's image, which every backend treats as
-// ForceNew, so an ordinary converge rebuilds the VM on its own. A repair rebuilds onto the SAME
-// image, so nothing about desired state changes and a converge would do nothing at all - the
-// provisioner has to be told explicitly (provision.NodeReplacer).
+// `force` is the difference. An upgrade changes the node's image, so a converge that is allowed to
+// rebuild the VM (NodeSpec.Rebuild) does. A repair rebuilds onto the SAME image, so nothing about
+// desired state changes and a converge would do nothing at all - the provisioner has to be told
+// explicitly (provision.NodeReplacer).
 func (r *Reconciler) replaceNode(ctx context.Context, c *domain.Cluster, node domain.Node, targetImage string, force bool) error {
 	// Preflight: never drain/remove a node we can't actually rebuild onto the target image. Without
 	// the golden image the OS can't change (there is no apt fallback for the OS), so proceeding
@@ -1217,9 +1217,9 @@ func (r *Reconciler) replaceNode(ctx context.Context, c *domain.Cluster, node do
 // recreateNodeVM destroys and re-creates ONE node's VM, leaving every other node exactly as it is,
 // and returns the provisioner's fresh view of the cluster's nodes.
 //
-// Preserving the other nodes' CURRENT images (rather than letting them all take the target) is what
-// makes a rolling upgrade roll: without it the first node's replacement would rewrite every node's
-// spec and the backend would replace the whole cluster at once.
+// The other nodes come out of nodeSpecs in service and on the images they already run, which is what
+// makes a rolling upgrade roll: this is the one place a node's spec is allowed to say otherwise, and
+// it says it about one node.
 //
 // The `force` branch is the one genuinely new mechanism automatic repair needed. EnsureNodes is a
 // converge, so a VM that exists but is broken already matches its spec and nothing happens; a repair
@@ -1229,16 +1229,9 @@ func (r *Reconciler) replaceNode(ctx context.Context, c *domain.Cluster, node do
 // success without touching anything would let the ladder believe it had tried.
 func (r *Reconciler) recreateNodeVM(ctx context.Context, c *domain.Cluster, node domain.Node, targetImage string, force bool) ([]provision.ProvisionedNode, error) {
 	specs := r.nodeSpecs(c)
-	current := make(map[string]string, len(c.Nodes))
-	for _, n := range c.Nodes {
-		current[n.VMName] = n.Image
-	}
 	for i := range specs {
-		if img := current[specs[i].VMName]; img != "" {
-			specs[i].Image = img
-		}
 		if specs[i].VMName == node.VMName {
-			specs[i].Image = targetImage
+			specs[i].Image, specs[i].InService, specs[i].Rebuild = targetImage, false, true
 		}
 	}
 	if force {
@@ -1330,15 +1323,28 @@ func netSpec(c *domain.Cluster) provision.NetworkSpec {
 // resources - comes wholesale from domain.DesiredNodes, so a node's size is its POOL's size (control
 // planes take the cluster's own). Everything added here is infrastructure detail the domain layer
 // has no business knowing: the golden image and the pre-allocated address.
+//
+// The image is per NODE, not per cluster, and that is load-bearing. The cluster's own OS and Kubernetes
+// versions name the image a NEW node is cloned from. A node that already exists keeps the one it was
+// cloned from: an in-place Kubernetes upgrade moves the cluster's version without touching a VM, and
+// handing existing nodes the new image would make the next unrelated edit - an add-on toggled, a
+// worker added - destroy and rebuild every one of them at once, a sole control plane included.
+// Changing a node's image is replaceNode's job, one node at a time.
 func (r *Reconciler) nodeSpecs(c *domain.Cluster) []provision.NodeSpec {
 	// Golden image per (OS, k8s) - a qcow2 volume on kvm, a VM template on vsphere.
-	image := catalog.GoldenImageNameFor(c.InfraProvider(), c.OSImage, c.K8sVersion)
+	current := r.currentImage(c)
 	desired := domain.DesiredNodes(c)
 	specs := make([]provision.NodeSpec, 0, len(desired))
 	for _, d := range desired {
+		image := current
+		node, exists := nodeByNameOK(c.Nodes, d.VMName)
+		if exists && node.Image != "" { // "" = a row predating per-node image tracking
+			image = node.Image
+		}
 		specs = append(specs, provision.NodeSpec{
 			VMName: d.VMName, Role: d.Role, Pool: d.Pool,
-			CPUs: d.Spec.CPUs, MemMB: d.Spec.MemMB, DiskGB: d.Spec.DiskGB, Image: image,
+			CPUs: d.Spec.CPUs, MemMB: d.Spec.MemMB, DiskGB: d.Spec.DiskGB,
+			Image: image, InService: exists,
 			// Pre-allocated address (vsphere static mode); empty means the network's DHCP
 			// assigns it. Keyed by VM name, so a re-created node keeps its IP.
 			IP: c.StaticIPs[d.VMName],

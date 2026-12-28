@@ -27,7 +27,7 @@ func (p *Provisioner) ReplaceNode(ctx context.Context, clusterID, vmName string)
 	}
 	// for_each is keyed on the node name (infra/proxmox/main.tf), so the address survives scaling.
 	addr := fmt.Sprintf("proxmox_virtual_environment_vm.node[%q]", vmName)
-	_, err = p.run.ApplyReplacing(ctx, ws, clusterID, []string{addr})
+	_, err = p.run.ApplyReplacing(ctx, ws, clusterID, vmName, []string{addr})
 	return err
 }
 

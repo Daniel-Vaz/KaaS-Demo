@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Daniel-Vaz/KaaS-demo/internal/events"
@@ -32,8 +33,13 @@ type Runner struct {
 	// backend passes provider credentials (e.g. VSPHERE_PASSWORD), so they never land in a
 	// tfvars file on disk.
 	ExtraEnv []string
-	Events   events.Sink  // optional; streams tofu output into the cluster timeline
-	Log      *slog.Logger // required
+	// Machines are the resources that ARE a node in this module - its VM, and its root disk where that
+	// is a resource of its own - and DataDisks those holding the extra disks. As "type.name"; the
+	// Machines are keyed by VM name. checkPlan guards both.
+	Machines  []string
+	DataDisks []string
+	Events    events.Sink  // optional; streams tofu output into the cluster timeline
+	Log       *slog.Logger // required
 }
 
 // Workspace is the per-cluster directory holding the module copy, tfvars and OpenTofu state.
@@ -108,43 +114,133 @@ func (r *Runner) Init(ctx context.Context, ws, clusterID string) error {
 	return r.Run(ctx, ws, clusterID, "init", "-input=false", "-no-color")
 }
 
-// Apply runs init + apply and returns the module's `nodes` output.
-func (r *Runner) Apply(ctx context.Context, ws, clusterID string) ([]provision.ProvisionedNode, error) {
-	if err := r.Init(ctx, ws, clusterID); err != nil {
-		return nil, fmt.Errorf("tofu init: %w", err)
+// Apply converges the workspace onto the inputs last written and returns the module's `nodes` output.
+//
+// specs says which VMs the apply may destroy: every node marked InService must come through it as the
+// same machine, and a plan that would rebuild one is refused before anything is touched (see
+// checkPlan). replace lists addresses to rebuild even though nothing about them changed.
+func (r *Runner) Apply(ctx context.Context, ws, clusterID string, specs []provision.NodeSpec, replace ...string) ([]provision.ProvisionedNode, error) {
+	inService := make(map[string]bool, len(specs))
+	for _, s := range specs {
+		inService[s.VMName] = s.InService
 	}
-	if err := r.Run(ctx, ws, clusterID, "apply", "-auto-approve", "-input=false", "-no-color"); err != nil {
-		return nil, fmt.Errorf("tofu apply: %w", err)
-	}
-	return r.OutputNodes(ctx, ws, clusterID)
+	return r.converge(ctx, ws, clusterID, replace, func(vm string) bool { return inService[vm] })
 }
 
-// ApplyReplacing runs init + apply with a `-replace=` for each given resource address, forcing those
-// specific resources to be destroyed and re-created even though nothing about the desired state has
-// changed. Everything else in the workspace converges normally.
+// ApplyReplacing converges the workspace with a `-replace=` for each given resource address, forcing
+// those specific resources to be destroyed and re-created even though nothing about the desired state
+// has changed. They must all belong to vmName: every other node is held to be in service.
 //
 // This is what makes node repair expressible at all. An ordinary apply is a diff, and a VM that is
 // present but broken diffs clean - so "rebuild this node onto the image it is already running" has
 // no declarative expression. `-replace` is OpenTofu's own answer to exactly that: the operator
 // asserting that a resource is unhealthy, which the platform is doing here on the operator's behalf.
 //
-// Addresses that do not exist in state are refused by tofu with a hard error rather than ignored, so
-// callers build them from the module's own naming (for_each keyed on VM name) rather than guessing.
-func (r *Runner) ApplyReplacing(ctx context.Context, ws, clusterID string, addrs []string) ([]provision.ProvisionedNode, error) {
-	if len(addrs) == 0 {
-		return r.Apply(ctx, ws, clusterID)
+// Callers build the addresses from the module's own naming (for_each keyed on VM name) rather than
+// guessing.
+func (r *Runner) ApplyReplacing(ctx context.Context, ws, clusterID, vmName string, addrs []string) ([]provision.ProvisionedNode, error) {
+	return r.converge(ctx, ws, clusterID, addrs, func(vm string) bool { return vm != vmName })
+}
+
+// RebuildAddrs returns what Apply has to be told to replace for the specs that ask for a Rebuild, for
+// a module that ignores changes to an existing VM's clone source (infra/vsphere, infra/proxmox).
+//
+// A VM the module already recorded as cloned from the wanted image is left out, so a step retried
+// after the rebuild itself succeeded carries on from there instead of building the VM again.
+func (r *Runner) RebuildAddrs(ws string, specs []provision.NodeSpec) ([]string, error) {
+	st, err := r.State(ws)
+	if err != nil {
+		return nil, err
 	}
+	clonedFrom := st.nodeImages()
+	var addrs []string
+	for _, s := range specs {
+		if !s.Rebuild || clonedFrom[s.VMName] == s.Image {
+			continue
+		}
+		for _, m := range r.Machines {
+			addrs = append(addrs, fmt.Sprintf("%s[%q]", m, s.VMName))
+		}
+	}
+	return addrs, nil
+}
+
+// planFile is where converge saves the plan between checking it and applying it.
+const planFile = "converge.tfplan"
+
+// converge runs init, plans, checks the plan and applies exactly the plan it checked.
+func (r *Runner) converge(ctx context.Context, ws, clusterID string, replace []string, inService func(vm string) bool) ([]provision.ProvisionedNode, error) {
 	if err := r.Init(ctx, ws, clusterID); err != nil {
 		return nil, fmt.Errorf("tofu init: %w", err)
 	}
-	args := []string{"apply", "-auto-approve", "-input=false", "-no-color"}
-	for _, a := range addrs {
+	// The plan holds the same inputs and state the workspace already does, but nothing needs it later.
+	defer os.Remove(filepath.Join(ws, planFile))
+	args := []string{"plan", "-input=false", "-no-color", "-out=" + planFile}
+	for _, a := range replace {
 		args = append(args, "-replace="+a)
 	}
 	if err := r.Run(ctx, ws, clusterID, args...); err != nil {
-		return nil, fmt.Errorf("tofu apply -replace: %w", err)
+		return nil, fmt.Errorf("tofu plan: %w", err)
+	}
+	plan, err := procstream.Capture(ctx, ws, r.env(), r.EmitFor(clusterID), r.bin(), "show", "-json", "-no-color", planFile)
+	if err != nil {
+		return nil, fmt.Errorf("tofu show: %w", err)
+	}
+	if err := r.checkPlan(plan, inService); err != nil {
+		return nil, err
+	}
+	if err := r.Run(ctx, ws, clusterID, "apply", "-input=false", "-no-color", planFile); err != nil {
+		return nil, fmt.Errorf("tofu apply: %w", err)
 	}
 	return r.OutputNodes(ctx, ws, clusterID)
+}
+
+// checkPlan refuses a plan that would destroy something nobody asked to destroy: the VM or root disk
+// of a node in service, or an extra disk that is still wanted.
+//
+// It exists because the cost of being wrong is not symmetrical. OpenTofu rebuilds a VM whenever an
+// input fixed at creation changes, and it plans every node of a cluster in one go - so a single value
+// that moved underneath an unrelated edit (a golden image, a setting, a provider's idea of what forces
+// replacement) destroys the whole cluster, sole control plane included. The callers are written so
+// that never happens; this is what makes getting that wrong a failed step instead of a lost cluster.
+//
+// A resource OpenTofu itself calls tainted is let through: its creation failed half way, so there is
+// nothing in service to protect, and replacing it is the only way forward.
+func (r *Runner) checkPlan(plan []byte, inService func(vm string) bool) error {
+	var p struct {
+		ResourceChanges []struct {
+			Address      string `json:"address"`
+			Type         string `json:"type"`
+			Name         string `json:"name"`
+			Index        any    `json:"index"`
+			ActionReason string `json:"action_reason"`
+			Change       struct {
+				Actions []string `json:"actions"`
+			} `json:"change"`
+		} `json:"resource_changes"`
+	}
+	if err := json.Unmarshal(plan, &p); err != nil {
+		return fmt.Errorf("parse tofu plan: %w", err)
+	}
+	var refused []string
+	for _, c := range p.ResourceChanges {
+		if !slices.Contains(c.Change.Actions, "delete") || c.ActionReason == "replace_because_tainted" {
+			continue
+		}
+		resource := c.Type + "." + c.Name
+		vm, _ := c.Index.(string)
+		machine := slices.Contains(r.Machines, resource) && inService(vm)
+		// Destroying an extra disk is how one the user removed goes away. Destroying it to create it
+		// again is never wanted: what comes back is empty.
+		data := slices.Contains(r.DataDisks, resource) && slices.Contains(c.Change.Actions, "create")
+		if machine || data {
+			refused = append(refused, fmt.Sprintf("%s (%s)", c.Address, c.ActionReason))
+		}
+	}
+	if len(refused) > 0 {
+		return fmt.Errorf("refusing to apply: this would destroy and rebuild what is in use, which nobody asked for - nothing was changed: %s", strings.Join(refused, ", "))
+	}
+	return nil
 }
 
 // DestroyAndRemove destroys the cluster's infrastructure and drops its workspace. Idempotent:

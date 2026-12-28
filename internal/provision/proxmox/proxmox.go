@@ -104,6 +104,8 @@ func New(cfg Config) (*Provisioner, error) {
 		Bin:       cfg.Bin,
 		ModuleDir: cfg.ModuleDir,
 		WorkDir:   cfg.WorkDir,
+		Machines:  []string{"proxmox_virtual_environment_vm.node"},
+		DataDisks: []string{"proxmox_virtual_environment_vm.disk_owner"},
 		ExtraEnv:  extraEnv,
 		Events:    cfg.Events,
 		Log:       cfg.Log,
@@ -200,7 +202,12 @@ func (p *Provisioner) EnsureNodes(ctx context.Context, clusterID string, netSpec
 	if err := p.run.WriteVars(ws, v); err != nil {
 		return nil, fmt.Errorf("proxmox: write vars: %w", err)
 	}
-	return p.run.Apply(ctx, ws, clusterID)
+	// The module ignores a new clone source on a VM that exists, so a rebuild has to be asked for.
+	rebuild, err := p.run.RebuildAddrs(ws, specs)
+	if err != nil {
+		return nil, fmt.Errorf("proxmox: %w", err)
+	}
+	return p.run.Apply(ctx, ws, clusterID, specs, rebuild...)
 }
 
 func (p *Provisioner) DestroyCluster(ctx context.Context, clusterID string) error {
