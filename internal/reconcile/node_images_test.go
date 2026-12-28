@@ -11,15 +11,22 @@ import (
 	"github.com/Daniel-Vaz/KaaS-demo/internal/provision"
 )
 
-// specProv records every EnsureNodes call, so a test can see what each node was asked to be.
+// specProv records every EnsureNodes and ReplaceNode call, so a test can see what each node was asked
+// to be.
 type specProv struct {
 	*provision.Fake
-	calls [][]provision.NodeSpec
+	calls    [][]provision.NodeSpec
+	replaced []string // the nodes ReplaceNode was called for
 }
 
 func (p *specProv) EnsureNodes(ctx context.Context, clusterID string, net provision.NetworkSpec, specs []provision.NodeSpec) ([]provision.ProvisionedNode, error) {
 	p.calls = append(p.calls, specs)
 	return p.Fake.EnsureNodes(ctx, clusterID, net, specs)
+}
+
+func (p *specProv) ReplaceNode(ctx context.Context, clusterID string, net provision.NetworkSpec, specs []provision.NodeSpec, vmName string) error {
+	p.calls, p.replaced = append(p.calls, specs), append(p.replaced, vmName)
+	return p.Fake.ReplaceNode(ctx, clusterID, net, specs, vmName)
 }
 
 // An in-place Kubernetes upgrade moves the cluster to a version its VMs were not cloned from. Every
@@ -155,5 +162,43 @@ func TestRepairImage(t *testing.T) {
 		if got := r.repairImage(c, domain.Node{VMName: "ri-default-0", Image: tc.cloned}); got != tc.want {
 			t.Errorf("%s: rebuilt from %s, want %s", name, got, tc.want)
 		}
+	}
+}
+
+// Rebuilding a broken node tells the provisioner which image to use, and that every other node is in
+// service - with the image it was cloned from, whatever the broken one is getting.
+func TestRepairRebuildsOnlyTheBrokenNode(t *testing.T) {
+	r, st := newTestReconcilerWithCatalog(t, upgradeChainCatalog(t))
+	prov := &specProv{Fake: provision.NewFake()}
+	r.Prov = prov
+	c := &domain.Cluster{
+		ID: "fix", Name: "fix", Size: "small", Phase: domain.PhasePending, Generation: 1, NodePools: pool(2),
+		Bundle: "2025.1", OSImage: "ubuntu-22.04", K8sVersion: "1.35.6", CNI: "cilium", CNIVersion: "1.19.5",
+	}
+	_ = st.CreateCluster(c)
+	converge(t, r, st, "fix")
+	got, _ := st.GetCluster("fix")
+	prov.calls = nil
+
+	was, now := catalog.GoldenImageName("ubuntu-22.04", "1.35.6"), catalog.GoldenImageName("ubuntu-22.04", "1.36.2")
+	if _, err := r.recreateNodeVM(t.Context(), got, nodeByName(got.Nodes, "fix-default-1"), now, true); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(prov.replaced, []string{"fix-default-1"}) {
+		t.Errorf("rebuilt %v, want fix-default-1 once", prov.replaced)
+	}
+	for i, specs := range prov.calls {
+		for _, s := range specs {
+			want := provision.NodeSpec{Image: was, InService: true}
+			if s.VMName == "fix-default-1" {
+				want = provision.NodeSpec{Image: now, Rebuild: true}
+			}
+			if s.Image != want.Image || s.InService != want.InService || s.Rebuild != want.Rebuild {
+				t.Errorf("call %d: %s is asked for %+v, want %+v", i, s.VMName, s, want)
+			}
+		}
+	}
+	if n := nodeByName(got.Nodes, "fix-default-1"); n.Image != now {
+		t.Errorf("the rebuilt node is recorded as cloned from %s, want %s", n.Image, now)
 	}
 }

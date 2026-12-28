@@ -118,6 +118,12 @@ type tfvDisk struct {
 }
 
 func (p *Provisioner) EnsureNodes(ctx context.Context, clusterID string, netSpec provision.NetworkSpec, specs []provision.NodeSpec) ([]provision.ProvisionedNode, error) {
+	return p.converge(ctx, clusterID, netSpec, specs, "")
+}
+
+// converge applies the module for specs. broken names a node to rebuild even though nothing about it
+// changed (ReplaceNode); it is "" for an ordinary converge.
+func (p *Provisioner) converge(ctx context.Context, clusterID string, netSpec provision.NetworkSpec, specs []provision.NodeSpec, broken string) ([]provision.ProvisionedNode, error) {
 	ws, err := p.run.EnsureWorkspace(clusterID)
 	if err != nil {
 		return nil, fmt.Errorf("tofu: %w", err)
@@ -152,7 +158,17 @@ func (p *Provisioner) EnsureNodes(ctx context.Context, clusterID string, netSpec
 	if err := p.detachRemovedDisks(ctx, clusterID, ws, specs); err != nil {
 		return nil, fmt.Errorf("tofu: detach disks: %w", err)
 	}
-	nodes, err := p.run.Apply(ctx, ws, clusterID, specs)
+	var replace []string
+	if broken != "" {
+		// The same contract, and it bites harder here: apply is about to destroy this domain, and a domain
+		// destroyed while an extra disk is attached leaves tofu holding a volume reference it can no longer
+		// resolve. So detach first, rebuild, then re-attach.
+		if err := p.detachDisksForNode(ctx, clusterID, broken); err != nil {
+			return nil, fmt.Errorf("tofu: detach disks before rebuilding %s: %w", broken, err)
+		}
+		replace = rebuildAddrs(broken)
+	}
+	nodes, err := p.run.Apply(ctx, ws, clusterID, specs, replace...)
 	if err != nil {
 		return nil, err
 	}

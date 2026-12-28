@@ -149,6 +149,12 @@ type tfvDisk struct {
 }
 
 func (p *Provisioner) EnsureNodes(ctx context.Context, clusterID string, netSpec provision.NetworkSpec, specs []provision.NodeSpec) ([]provision.ProvisionedNode, error) {
+	return p.converge(ctx, clusterID, netSpec, specs, "")
+}
+
+// converge applies the module for specs. broken names a node to rebuild even though nothing about it
+// changed (ReplaceNode); it is "" for an ordinary converge.
+func (p *Provisioner) converge(ctx context.Context, clusterID string, netSpec provision.NetworkSpec, specs []provision.NodeSpec, broken string) ([]provision.ProvisionedNode, error) {
 	mode := netSpec.Mode
 	if mode == "" {
 		mode = "dhcp"
@@ -203,7 +209,7 @@ func (p *Provisioner) EnsureNodes(ctx context.Context, clusterID string, netSpec
 		return nil, fmt.Errorf("proxmox: write vars: %w", err)
 	}
 	// The module ignores a new clone source on a VM that exists, so a rebuild has to be asked for.
-	rebuild, err := p.run.RebuildAddrs(ws, specs)
+	rebuild, err := p.run.RebuildAddrs(ws, specs, broken)
 	if err != nil {
 		return nil, fmt.Errorf("proxmox: %w", err)
 	}

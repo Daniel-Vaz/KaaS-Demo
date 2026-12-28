@@ -1239,11 +1239,11 @@ func (r *Reconciler) recreateNodeVM(ctx context.Context, c *domain.Cluster, node
 		if !ok {
 			return nil, fmt.Errorf("provider %s cannot rebuild a single node in place", c.InfraProvider())
 		}
-		// Before EnsureNodes, not instead of it: ReplaceNode destroys and re-creates this node's VM
-		// and root volume, and the converge that follows brings the workspace back to a fully
-		// consistent state and hands back the observed addressing (which a re-created VM may have
-		// re-learned, e.g. a DHCP lease reclaimed via its pinned MAC).
-		if err := replacer.ReplaceNode(ctx, c.ID, node.VMName); err != nil {
+		// Before EnsureNodes, not instead of it. ReplaceNode is resolved past any decorator around the
+		// provisioner, so the converge that follows - with nothing left to change - is what lets NetBox
+		// register the addressing, which a re-created VM may have re-learned (e.g. a DHCP lease reclaimed
+		// via its pinned MAC), and what hands it back here.
+		if err := replacer.ReplaceNode(ctx, c.ID, netSpec(c), specs, node.VMName); err != nil {
 			return nil, fmt.Errorf("rebuild %s: %w", node.VMName, err)
 		}
 	}

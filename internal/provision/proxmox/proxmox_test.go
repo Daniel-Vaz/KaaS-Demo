@@ -270,3 +270,40 @@ func TestModuleNeverRebuildsAVMForItsTemplate(t *testing.T) {
 		t.Error("the node's clone source is not in ignore_changes: re-baking a template would rebuild every VM made from it")
 	}
 }
+
+// A repair rebuilds a VM that is on the right template already, which is exactly what a converge has no
+// reason to do - and a rebuild that quietly did nothing would count as a repair that was tried.
+func TestReplaceNodeRebuildsAVMOnTheRightTemplate(t *testing.T) {
+	cfg := testConfig(t)
+	calls := filepath.Join(t.TempDir(), "calls")
+	cfg.Bin = filepath.Join(t.TempDir(), "tofu")
+	script := "#!/bin/sh\necho \"$@\" >> " + calls + "\ncase \"$1\" in show) echo '{}' ;; output) echo '{\"nodes\":{\"value\":{}}}' ;; esac\n"
+	if err := os.WriteFile(cfg.Bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := p.run.EnsureWorkspace("c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := `{"version":4,"resources":[{"mode":"managed","type":"terraform_data","name":"node_image","instances":[
+		{"index_key":"w-0","attributes":{"input":{"type":"string","value":"tpl"}}}]}]}`
+	if err := os.WriteFile(filepath.Join(ws, "terraform.tfstate"), []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	net := provision.NetworkSpec{Name: "net"}
+	specs := []provision.NodeSpec{{VMName: "cp-0", Image: "tpl", InService: true}, {VMName: "w-0", Image: "tpl", Rebuild: true}}
+	if err := p.ReplaceNode(t.Context(), "c1", net, specs, "w-0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.EnsureNodes(t.Context(), "c1", net, specs); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(calls)
+	if got := regexp.MustCompile(`-replace=\S+`).FindAllString(string(b), -1); !slices.Equal(got, []string{`-replace=proxmox_virtual_environment_vm.node["w-0"]`}) {
+		t.Errorf("replaced %q; want w-0 once, by the repair, and nothing by the converge after it:\n%s", got, b)
+	}
+}

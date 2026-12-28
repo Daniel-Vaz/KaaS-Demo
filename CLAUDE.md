@@ -979,11 +979,13 @@ re-running the same rung outside the policy that decided it was due.
 
 `provision.NodeReplacer` is the one genuinely new mechanism. `EnsureNodes` is *converge*, so a VM that
 exists but is broken already matches its spec; the OS upgrade only sidesteps this because the node's
-image changes, which `NodeSpec.Rebuild` lets it act on (see *Infrastructure providers*). It is
-implemented as `tofu apply -replace`, and on libvirt it
-names the **root volume as well as the domain** - replacing the domain alone re-attaches the same copy-on-write root
-disk, repairing nothing - while deliberately **excluding the extra disks**, which hold the node's data
-and its Longhorn replicas. That extra-disk preservation is now **uniform across all three providers**,
+image changes, which `NodeSpec.Rebuild` lets it act on (see *Infrastructure providers*). It is an
+`EnsureNodes` with a `-replace` for that one node, in a **single apply** - because the image a node is
+rebuilt from is not always the one it had (`repairImage`: the original may have been deleted since), and
+rebuilding it before the module is told so would use the old one. On libvirt it names the **root volume
+as well as the domain** - replacing the domain alone re-attaches the same copy-on-write root disk,
+repairing nothing - while deliberately **excluding the extra disks**, which hold the node's data and its
+Longhorn replicas. That extra-disk preservation is now **uniform across all three providers**,
 because each keeps a node's extra disks in a resource INDEPENDENT of its VM: a `libvirt_volume`, a
 `vsphere_virtual_disk` attached with `attach = true`, or a volume on the per-cluster Proxmox
 **disk-owner VM** attached by `path_in_datastore` (see *Node disks*). So a `-replace` of the node's VM

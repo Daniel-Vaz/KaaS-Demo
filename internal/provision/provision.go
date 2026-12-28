@@ -206,10 +206,12 @@ type NodePowerer interface {
 // volume on the per-cluster Proxmox disk-owner VM - so replacing the VM alone preserves them, and no
 // backend needs to refuse a disk-bearing node any more.
 type NodeReplacer interface {
-	// ReplaceNode destroys and re-creates one node's VM and root volume. The caller has already
-	// removed the node from the cluster, and rejoins it afterwards. It preserves the node's extra
-	// disks, which live outside the VM resource.
-	ReplaceNode(ctx context.Context, clusterID, vmName string) error
+	// ReplaceNode converges the cluster onto specs like EnsureNodes does, and destroys and re-creates
+	// vmName's VM and root volume on the way whether or not anything about them changed. It takes the
+	// specs because a node is not always rebuilt from the image it had: that one may be gone. The caller
+	// has already removed the node from the cluster, and rejoins it afterwards. It preserves the node's
+	// extra disks, which live outside the VM resource.
+	ReplaceNode(ctx context.Context, clusterID string, net NetworkSpec, specs []NodeSpec, vmName string) error
 }
 
 // Fake assigns deterministic pretend IPs from each cluster's own network CIDR (mirroring the real
@@ -336,7 +338,7 @@ func (f *Fake) PowerOnNode(_ context.Context, _, _ string) error { return nil }
 // Dropping the entry and letting EnsureNodes re-create it would be the obvious implementation and
 // would be WRONG: the fake allocates addresses by insertion order (10 + len(byName)), so a
 // re-created node would take the offset of whichever node was added last and collide with it.
-func (f *Fake) ReplaceNode(_ context.Context, clusterID, vmName string) error {
+func (f *Fake) ReplaceNode(_ context.Context, clusterID string, _ NetworkSpec, _ []NodeSpec, vmName string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if _, ok := f.nodes[clusterID][vmName]; !ok {

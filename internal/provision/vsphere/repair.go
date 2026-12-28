@@ -2,7 +2,8 @@ package vsphere
 
 import (
 	"context"
-	"fmt"
+
+	"github.com/Daniel-Vaz/KaaS-demo/internal/provision"
 )
 
 // ReplaceNode implements provision.NodeReplacer for vSphere: rebuild ONE node's VM from scratch,
@@ -16,15 +17,8 @@ import (
 // it, so the VM's replacement leaves them - and the data on them - untouched, and the recreated VM
 // re-attaches them by path. That is what makes this rung safe on a disk-bearing node, uniformly with
 // libvirt and Proxmox: "rebuild the node, keep its data" means the same thing on all three.
-func (p *Provisioner) ReplaceNode(ctx context.Context, clusterID, vmName string) error {
-	ws, err := p.run.EnsureWorkspace(clusterID)
-	if err != nil {
-		return fmt.Errorf("vsphere: %w", err)
-	}
-	// for_each is keyed on the node name (infra/vsphere/main.tf), so the address is stable across
-	// scale operations - a count index would shift under every node added or removed.
-	addr := fmt.Sprintf("vsphere_virtual_machine.node[%q]", vmName)
-	_, err = p.run.ApplyReplacing(ctx, ws, clusterID, vmName, []string{addr})
+func (p *Provisioner) ReplaceNode(ctx context.Context, clusterID string, netSpec provision.NetworkSpec, specs []provision.NodeSpec, vmName string) error {
+	_, err := p.converge(ctx, clusterID, netSpec, specs, vmName)
 	return err
 }
 

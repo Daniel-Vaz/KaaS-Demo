@@ -86,6 +86,9 @@ func TestApplyRefusesToDestroyWhatIsInUse(t *testing.T) {
 		"a roll of one node": {
 			plan(change("libvirt_domain", "node", "w-0", replace, "replace_by_triggers"), change("libvirt_domain", "node", "cp-0", `"no-op"`, "")),
 			[]provision.NodeSpec{cp, {VMName: "w-0", Rebuild: true}}, nil},
+		"a repair of a node the caller still calls in service": {
+			plan(change("libvirt_domain", "node", "cp-0", replace, "replace_by_request")),
+			[]provision.NodeSpec{cp}, []string{`libvirt_domain.node["cp-0"]`}},
 		"a worker added and another removed": {
 			plan(change("libvirt_domain", "node", "w-1", create, ""), change("libvirt_domain", "node", "w-0", destroy, "delete_because_each_key")),
 			[]provision.NodeSpec{cp, {VMName: "w-1"}}, nil},
@@ -141,15 +144,16 @@ func TestApplyAppliesTheCheckedPlan(t *testing.T) {
 	}
 }
 
-// Repairing one node must not take another with it, whatever the inputs last written would do.
-func TestApplyReplacingGuardsTheOtherNodes(t *testing.T) {
-	request := change("libvirt_domain", "node", "w-0", replace, "replace_by_request")
+// Repairing one node must not take another with it.
+func TestRepairGuardsTheOtherNodes(t *testing.T) {
+	broken, request := `libvirt_domain.node["w-0"]`, change("libvirt_domain", "node", "w-0", replace, "replace_by_request")
+	specs := []provision.NodeSpec{{VMName: "cp-0", InService: true}, {VMName: "w-0", Rebuild: true}}
 	r, ws, ran := fakeTofu(t, plan(request))
-	if _, err := r.ApplyReplacing(t.Context(), ws, "c1", "w-0", []string{`libvirt_domain.node["w-0"]`}); err != nil {
-		t.Errorf("repairing w-0 was refused: %v", err)
+	if _, err := r.Apply(t.Context(), ws, "c1", specs, broken); err != nil || !applied(ran()) {
+		t.Errorf("err = %v, ran %q; want w-0 repaired", err, ran())
 	}
 	r, ws, ran = fakeTofu(t, plan(request, change("libvirt_volume", "node", "cp-0", replace, "replace_by_triggers")))
-	if _, err := r.ApplyReplacing(t.Context(), ws, "c1", "w-0", []string{`libvirt_domain.node["w-0"]`}); err == nil || applied(ran()) {
+	if _, err := r.Apply(t.Context(), ws, "c1", specs, broken); err == nil || applied(ran()) {
 		t.Errorf("err = %v, ran %q; want the repair refused for rebuilding cp-0 too", err, ran())
 	}
 }
@@ -167,17 +171,19 @@ func TestRebuildAddrsSkipsANodeAlreadyRebuilt(t *testing.T) {
 	}
 	want := []string{`vsphere_virtual_machine.node["w-0"]`}
 	for name, tc := range map[string]struct {
-		state string
-		want  []string
+		state, broken string
+		want          []string
 	}{
-		"still on the old image":                    {state("old"), want},
-		"rebuilt by an earlier attempt":             {state("new"), nil},
-		"created before the module recorded images": {`{"version":4,"resources":[]}`, want},
+		"still on the old image":                    {state("old"), "", want},
+		"rebuilt by an earlier attempt":             {state("new"), "", nil},
+		"created before the module recorded images": {`{"version":4,"resources":[]}`, "", want},
+		"on the right image, but broken":            {state("new"), "w-0", want},
+		"another node is the broken one":            {state("new"), "cp-0", []string{`vsphere_virtual_machine.node["cp-0"]`}},
 	} {
 		if err := os.WriteFile(filepath.Join(ws, "terraform.tfstate"), []byte(tc.state), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		got, err := r.RebuildAddrs(ws, specs)
+		got, err := r.RebuildAddrs(ws, specs, tc.broken)
 		if err != nil || !slices.Equal(got, tc.want) {
 			t.Errorf("%s: got %q, %v; want %q", name, got, err, tc.want)
 		}

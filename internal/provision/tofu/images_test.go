@@ -118,3 +118,56 @@ func TestGuardedResourcesExistInTheModule(t *testing.T) {
 		}
 	}
 }
+
+// A repair rebuilds one node from the image it is given - which is not the one the disk was cloned from
+// when that has been deleted - and in a single apply: rebuilding it from the old inputs first and
+// converging onto the new ones after would build the node twice.
+func TestReplaceNodeRebuildsOnceFromTheImageItIsGiven(t *testing.T) {
+	dir := t.TempDir()
+	baked := filepath.Join(dir, "new.qcow2")
+	calls := filepath.Join(dir, "calls")
+	for path, body := range map[string]string{
+		baked: "",
+		filepath.Join(dir, "tofu"): `#!/bin/sh
+echo "$@" >> ` + calls + `
+case "$1" in
+show) echo '{}' ;;
+output) echo '{"nodes":{"value":{}},"extra_disks":{"value":{}}}' ;;
+esac
+`,
+		filepath.Join(dir, "virsh"): "#!/bin/sh\nexit 1\n", // knows no domains, and reaches no real hypervisor
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	p := &Provisioner{
+		cfg: Config{ImageDir: dir, Log: log},
+		run: &tofurunner.Runner{Bin: filepath.Join(dir, "tofu"), ModuleDir: t.TempDir(), WorkDir: t.TempDir(), Log: log},
+	}
+	specs := []provision.NodeSpec{{VMName: "cp-0", Image: "new.qcow2", InService: true}, {VMName: "w-0", Image: "new.qcow2", Rebuild: true}}
+	if err := p.ReplaceNode(t.Context(), "c1", provision.NetworkSpec{}, specs, "w-0"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := string(b)
+	if n := strings.Count(ran, "\napply "); n != 1 {
+		t.Errorf("applied %d times, want once:\n%s", n, ran)
+	}
+	for _, want := range []string{`libvirt_domain.node["w-0"]`, `libvirt_volume.node["w-0"]`} {
+		if !strings.Contains(ran, "-replace="+want) {
+			t.Errorf("%s was not replaced:\n%s", want, ran)
+		}
+	}
+	if strings.Contains(ran, "cp-0") || strings.Contains(ran, "libvirt_volume.extra") {
+		t.Errorf("more than w-0's VM and root disk is replaced:\n%s", ran)
+	}
+	if b, err = os.ReadFile(filepath.Join(p.run.Workspace("c1"), "terraform.tfvars.json")); err != nil || !strings.Contains(string(b), baked) {
+		t.Errorf("the module was not given %s before it was applied: %s, %v", baked, b, err)
+	}
+}
