@@ -1,6 +1,6 @@
 variable "k8s_version" {
   type        = string
-  default     = "1.36.2"
+  default     = "1.37.4"
   description = "Kubernetes version to bake (should match a catalog bundle's kubernetes)."
 }
 
@@ -24,7 +24,7 @@ variable "output_dir" {
 
 variable "output_name" {
   type        = string
-  default     = "ubuntu-26.04-k8s-1.36.2.qcow2"
+  default     = "ubuntu-26.04-k8s-1.37.4.qcow2"
   description = "Golden image filename. Convention (catalog.GoldenImageName): <os_name>-k8s-<k8s_version>.qcow2. `make golden-image` computes and passes this from OS_NAME/K8S_VERSION."
 }
 

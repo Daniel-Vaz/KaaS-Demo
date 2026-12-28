@@ -182,6 +182,24 @@ func TestMonitoringStackInstallsFirst(t *testing.T) {
 	}
 }
 
+// TestMonitoringStackStaysRemovable pins the operator feature gate that lets the add-on be uninstalled.
+// With StatusForConfigurationResources on (the operator's default since v0.96) every Prometheus and
+// Alertmanager carries a finalizer that only the operator can clear, and `helm uninstall` deletes the
+// operator alongside them - so removing the add-on hangs until its timeout and leaves both behind.
+func TestMonitoringStackStaysRemovable(t *testing.T) {
+	_, _, rb := shipped(t)
+	const gate = "prometheusOperator.featureGates.StatusForConfigurationResources"
+	for _, a := range rb.Addons {
+		if a.Name == "kube-prometheus-stack" {
+			if got := a.Values[gate]; got != "false" {
+				t.Fatalf("%s = %q, want \"false\"", gate, got)
+			}
+			return
+		}
+	}
+	t.Fatal("kube-prometheus-stack is not in the shipped bundle")
+}
+
 // TestResolveAddonOrdering checks that SortAddons/Resolve order by (Priority, Name) regardless of the
 // order add-ons appear in the bundle map (Go map iteration is randomized).
 func TestResolveAddonOrdering(t *testing.T) {

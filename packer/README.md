@@ -21,7 +21,7 @@ baked per pair, named `<os>-k8s-<version>` (`.qcow2` on KVM; no suffix for the v
 ## Build
 
 ```bash
-make golden-image                       # the default (ubuntu-26.04 / 1.36.2); skips if it exists
+make golden-image                       # the default (ubuntu-26.04 / 1.37.4); skips if it exists
 make golden-images                      # the shipped set for every configured provider
 make golden-image-vsphere               # a vCenter template (needs KAAS_VSPHERE_* sourced)
 make golden-image-proxmox               # a Proxmox template (needs KAAS_PROXMOX_* sourced)

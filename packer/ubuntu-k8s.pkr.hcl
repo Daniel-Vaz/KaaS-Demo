@@ -19,7 +19,7 @@ packer {
 }
 
 locals {
-  k8s_minor = join(".", slice(split(".", var.k8s_version), 0, 2)) # 1.36.2 -> 1.36
+  k8s_minor = join(".", slice(split(".", var.k8s_version), 0, 2)) # 1.37.4 -> 1.37
   user_data = <<-EOT
     #cloud-config
     users:
