@@ -1124,11 +1124,17 @@ Where they differ, and what is load-bearing:
   the plan it checked: one that would replace an `InService` node's VM or root disk, or re-create an
   extra disk, is refused before anything is touched (`checkPlan`). The point above is why it should never
   fire; this is what makes the next way of getting that wrong a failed step instead of a lost cluster.
-- **An interrupted apply is cleaned up after, not retried into.** The libvirt provider records a domain
-  only once it has an address and an imported image only once it is uploaded. Cut short in between, the
-  object exists, OpenTofu does not know it, and every later apply fails on "already exists".
-  `removeLeftovers` removes exactly those, telling them from a live cluster's by what the state DOES hold
-  (a node's root disk but not its domain) - a workspace that lost its state is left alone.
+- **An interrupted apply is cleaned up after, not retried into.** OpenTofu saves its state when an apply
+  ends, and at most every 20 seconds until then. A killed worker therefore loses the record of whatever
+  it had just created, and every later apply fails on "already exists". On libvirt `removeLeftovers`
+  removes what the last apply's inputs name, the state does not record and no node in service can be
+  using. The refusals are the point: a state that does not know a node in service is a lost state, so
+  nothing is touched; an extra disk anything was ever written to stays; an image stays while any disk in
+  the pool reads from it. Those two are asked of libvirt, because the state is silent about exactly the
+  disks it lost track of.
+  vSphere and Proxmox have no such cleanup, for the reason they have no `NodePowerer`: everything goes
+  through OpenTofu, and nothing here could ask them what exists. *Production would* sweep there too -
+  above all on Proxmox, which does not refuse a second VM of the same name and MAC.
 - **Extra disks (`NodeDisk`).** Stable device identity comes from a platform-minted `WWN` on KVM
   (pinned on the virtual disk) and Proxmox (set as the disk **serial** → `/dev/disk/by-id/scsi-…`),
   both known up front; vSphere reads back the VMDK UUID (`DeviceID`). One `node_disks` Ansible role

@@ -37,6 +37,9 @@ func (r *Runner) State(ws string) (State, error) {
 	if err != nil {
 		return State{}, fmt.Errorf("read tofu state: %w", err)
 	}
+	if len(b) == 0 {
+		return State{}, nil // created by a first apply that was killed before it wrote anything
+	}
 	var f struct {
 		Resources []stateResource `json:"resources"`
 	}

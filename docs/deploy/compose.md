@@ -136,7 +136,11 @@ snapshot is taken. Restarting it is safe — every reconcile step is idempotent,
 asked to stop finishes the steps in flight or puts them back on the queue for the next one. That can
 take up to two minutes, which is what its `stop_grace_period` allows for. A worker that is killed
 outright (a crash, a power cut) cannot hand anything back: the clusters it was working on wait until its
-jobs are declared dead, five minutes after `KAAS_RECONCILE_JOB_TIMEOUT`.
+jobs are declared dead, five minutes after `KAAS_RECONCILE_JOB_TIMEOUT`. On KVM the next worker also
+removes the VMs and disks it was in the middle of creating. On vSphere and Proxmox nothing does: delete
+the VM of any node that had not joined yet (for a brand-new cluster on vSphere, its whole folder) before
+the step runs again. vSphere refuses to create a second VM of that name, and Proxmox creates one beside
+it with the same address.
 
 ### 4. Tear down
 

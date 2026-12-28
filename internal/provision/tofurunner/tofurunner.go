@@ -72,13 +72,37 @@ func (r *Runner) EnsureWorkspace(clusterID string) (string, error) {
 	return ws, nil
 }
 
+const varsFile = "terraform.tfvars.json"
+
 // WriteVars marshals the backend's variables into the workspace's terraform.tfvars.json.
 func (r *Runner) WriteVars(ws string, vars any) error {
 	b, err := json.MarshalIndent(vars, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(ws, "terraform.tfvars.json"), b, 0o644)
+	// Renamed into place, so a worker killed here leaves the previous inputs and not half a file: they are
+	// what tells a later run what this one was doing (ReadVars).
+	path := filepath.Join(ws, varsFile)
+	if err := os.WriteFile(path+".tmp", b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
+}
+
+// ReadVars reads the inputs last written back into vars: what the last apply set out to create. It
+// reports false for a workspace that was never given any.
+func (r *Runner) ReadVars(ws string, vars any) (bool, error) {
+	b, err := os.ReadFile(filepath.Join(ws, varsFile))
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read tofu inputs: %w", err)
+	}
+	if err := json.Unmarshal(b, vars); err != nil {
+		return false, fmt.Errorf("parse tofu inputs: %w", err)
+	}
+	return true, nil
 }
 
 // resetProviderState removes a workspace's DERIVED provider-selection artifacts - the .terraform
@@ -236,6 +260,17 @@ func (r *Runner) checkPlan(plan []byte, inService map[string]bool) error {
 // DestroyAndRemove destroys the cluster's infrastructure and drops its workspace. Idempotent:
 // a missing workspace means nothing was provisioned.
 func (r *Runner) DestroyAndRemove(ctx context.Context, clusterID string) error {
+	if err := r.Destroy(ctx, clusterID); err != nil {
+		return err
+	}
+	return r.Remove(clusterID)
+}
+
+// Remove drops the cluster's workspace, and with it the last record of what was provisioned.
+func (r *Runner) Remove(clusterID string) error { return os.RemoveAll(r.Workspace(clusterID)) }
+
+// Destroy destroys everything the workspace's state records, and keeps the workspace.
+func (r *Runner) Destroy(ctx context.Context, clusterID string) error {
 	ws := r.Workspace(clusterID)
 	if _, err := os.Stat(ws); os.IsNotExist(err) {
 		return nil
@@ -249,7 +284,7 @@ func (r *Runner) DestroyAndRemove(ctx context.Context, clusterID string) error {
 	if err := r.Run(ctx, ws, clusterID, "destroy", "-auto-approve", "-input=false", "-no-color"); err != nil {
 		return fmt.Errorf("tofu destroy: %w", err)
 	}
-	return os.RemoveAll(ws)
+	return nil
 }
 
 // OutputNodes runs `tofu output -json` and parses the module's `nodes` map - the contract every
