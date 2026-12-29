@@ -732,12 +732,12 @@ func (r *Reconciler) reconcileOne(ctx context.Context, c *domain.Cluster) error 
 			if err := r.reconcileRepair(ctx, c); err != nil {
 				return err
 			}
-		} else if r.certRenewEnabled() && c.CertRenewalDue(r.certRenewCutoff()) {
+		} else if r.certRenewEnabled() && c.CertRenewalDue(r.certRenewCutoff(), time.Now()) {
 			// Time-driven, not generation-driven: the only reason a Ready, converged cluster is in the
 			// work set (once upgrade/update are ruled out) is that it's cert-due or etcd-due. Observe
 			// expiry if we've never seen it, and renew only if it's actually within the window. Ranks
 			// below a real upgrade/scale - which itself reissues certs - so those always win the tick.
-			if err := r.reconcileCerts(ctx, c); err != nil {
+			if err := r.settleMaintenance(ctx, c, domain.MaintenanceCerts, r.reconcileCerts(ctx, c)); err != nil {
 				return err
 			}
 		} else if c.EtcdSnapshotDue(r.SnapshotPolicy, time.Now()) {
@@ -754,18 +754,18 @@ func (r *Reconciler) reconcileOne(ctx context.Context, c *domain.Cluster) error 
 			// Ranked LAST: everything above is either a deadline or an outage, and a defrag is
 			// discretionary. Nothing is lost by deferring - the etcd observation is still due on the
 			// next tick.
-			if err := r.reconcileEtcd(ctx, c); err != nil {
+			if err := r.settleMaintenance(ctx, c, domain.MaintenanceEtcd, r.reconcileEtcd(ctx, c)); err != nil {
 				return err
 			}
 		}
 
 	case domain.PhaseRenewingCerts:
-		if err := r.reconcileCertRenewal(ctx, c); err != nil {
+		if err := r.settleMaintenance(ctx, c, domain.MaintenanceCerts, r.reconcileCertRenewal(ctx, c)); err != nil {
 			return err
 		}
 
 	case domain.PhaseDefragmentingEtcd:
-		if err := r.reconcileDefrag(ctx, c); err != nil {
+		if err := r.settleMaintenance(ctx, c, domain.MaintenanceEtcd, r.reconcileDefrag(ctx, c)); err != nil {
 			return err
 		}
 
@@ -773,10 +773,9 @@ func (r *Reconciler) reconcileOne(ctx context.Context, c *domain.Cluster) error 
 		// Take an ONLINE etcd snapshot plus the cluster PKI and kubelet state, seal it, store it, and
 		// prune the oldest beyond the retention count. Nothing on the cluster is stopped, so unlike
 		// every other phase in this switch it costs the user nothing.
-		if err := r.reconcileSnapshot(ctx, c); err != nil {
+		if err := r.settleMaintenance(ctx, c, domain.MaintenanceBackup, r.reconcileSnapshot(ctx, c)); err != nil {
 			return err
 		}
-		c.Phase = domain.PhaseReady
 
 	case domain.PhaseRepairing:
 		// Execute the one repair the Ready tick decided on and recorded. The attempt was already
@@ -1606,6 +1605,36 @@ func (r *Reconciler) reconcileCertRenewal(ctx context.Context, c *domain.Cluster
 	c.CertNotAfter = &notAfter
 	detail = fmt.Sprintf("valid until %s", notAfter.Format("2006-01-02"))
 	r.emit(c.ID, "info", "ansible", "control-plane certificates renewed - "+detail)
+	c.Phase = domain.PhaseReady
+	return nil
+}
+
+// settleMaintenance ends one step of periodic maintenance. A failure puts the cluster back to Ready and
+// schedules another attempt; it does not fail the reconcile step.
+//
+// The cluster was working before the attempt and is no worse for it, so it must not be held in the
+// phase until an attempt succeeds. That is what returning the error used to do, and everything else
+// waits for Ready: changes, the health checks that would have reported it, and automatic repair - so a
+// control plane that died just as its backup came due was never repaired, and the backup could not
+// succeed until it was. The error does not go to River either, whose backoff parks the cluster's one
+// job and with it any change made in the meantime.
+//
+// The exception is a step cut short because this worker is stopping. Nothing is wrong with the cluster
+// then, so the phase stays and the next worker carries on with it (see handBack).
+func (r *Reconciler) settleMaintenance(ctx context.Context, c *domain.Cluster, kind domain.MaintenanceKind, err error) error {
+	if err == nil {
+		if c.Phase == domain.PhaseReady { // finished, or looked and found nothing to do
+			delete(c.MaintenanceRetries, kind)
+		}
+		return nil
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return err
+	}
+	wait := c.MaintenanceFailed(kind, time.Now())
+	r.Log.Error("maintenance failed", "cluster", c.Name, "operation", kind,
+		"failures", c.MaintenanceRetries[kind].Failures, "retry_in", wait, "err", err)
+	r.emit(c.ID, "error", "reconciler", fmt.Sprintf("%s failed: %v - trying again in %s", kind.Title(), err, domain.HumanDuration(wait)))
 	c.Phase = domain.PhaseReady
 	return nil
 }

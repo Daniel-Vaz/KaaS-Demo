@@ -49,6 +49,9 @@ type Store interface {
 	// ClustersDueCertRenewal returns Ready, converged clusters whose control-plane certificate expiry
 	// is unknown or falls before cutoff - the time-driven work that ClustersNeedingWork can't see. The
 	// reconciler unions this in only when automatic certificate rotation is enabled.
+	//
+	// In this scan and the next two, a cluster whose last attempt failed is listed when its recorded
+	// retry comes up, whatever the cutoff says (domain.Cluster.MaintenanceDue).
 	ClustersDueCertRenewal(cutoff time.Time) ([]*domain.Cluster, error)
 	// ClustersDueEtcdMaintenance returns Ready, converged clusters whose etcd backend store was last
 	// observed before cutoff (now - KAAS_ETCD_OBSERVE_INTERVAL), or never. Same shape as the cert
@@ -362,7 +365,7 @@ func (m *Memory) ClustersDueCertRenewal(cutoff time.Time) ([]*domain.Cluster, er
 	defer m.mu.RUnlock()
 	var out []*domain.Cluster
 	for _, c := range m.clusters {
-		if c.CertRenewalDue(cutoff) {
+		if c.CertRenewalDue(cutoff, time.Now()) {
 			cp := clone(c)
 			out = append(out, &cp)
 		}
@@ -371,16 +374,13 @@ func (m *Memory) ClustersDueCertRenewal(cutoff time.Time) ([]*domain.Cluster, er
 }
 
 // ClustersDueEtcdMaintenance mirrors the Postgres scan's predicate: Ready, converged, and either
-// never observed or last observed before cutoff.
+// never observed or last observed before cutoff - unless a failed attempt says when to try again.
 func (m *Memory) ClustersDueEtcdMaintenance(cutoff time.Time) ([]*domain.Cluster, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	var out []*domain.Cluster
 	for _, c := range m.clusters {
-		if c.Phase != domain.PhaseReady || c.ObservedGeneration != c.Generation {
-			continue
-		}
-		if c.Etcd == nil || c.Etcd.ObservedAt.Before(cutoff) {
+		if c.MaintenanceDue(domain.MaintenanceEtcd, time.Now(), c.Etcd == nil || c.Etcd.ObservedAt.Before(cutoff)) {
 			cp := clone(c)
 			out = append(out, &cp)
 		}
@@ -389,16 +389,13 @@ func (m *Memory) ClustersDueEtcdMaintenance(cutoff time.Time) ([]*domain.Cluster
 }
 
 // ClustersDueEtcdSnapshot mirrors the Postgres scan's predicate: Ready, converged, and either never
-// snapshotted or last snapshotted before cutoff.
+// snapshotted or last snapshotted before cutoff - unless a failed attempt says when to try again.
 func (m *Memory) ClustersDueEtcdSnapshot(cutoff time.Time) ([]*domain.Cluster, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	var out []*domain.Cluster
 	for _, c := range m.clusters {
-		if c.Phase != domain.PhaseReady || c.ObservedGeneration != c.Generation {
-			continue
-		}
-		if c.EtcdSnapshotAt == nil || c.EtcdSnapshotAt.Before(cutoff) {
+		if c.MaintenanceDue(domain.MaintenanceBackup, time.Now(), c.EtcdSnapshotAt == nil || c.EtcdSnapshotAt.Before(cutoff)) {
 			cp := clone(c)
 			out = append(out, &cp)
 		}
@@ -862,6 +859,7 @@ func clone(c domain.Cluster) domain.Cluster {
 	cp.NodeDisks = append([]domain.NodeDisk(nil), c.NodeDisks...)
 	cp.Addons = append([]domain.Addon(nil), c.Addons...)
 	cp.StaticIPs = maps.Clone(c.StaticIPs) // nil-safe
+	cp.MaintenanceRetries = maps.Clone(c.MaintenanceRetries)
 	if c.DeletedAt != nil {
 		t := *c.DeletedAt
 		cp.DeletedAt = &t

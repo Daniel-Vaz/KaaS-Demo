@@ -876,7 +876,7 @@ Everywhere else the platform copies state off a live node before replacing it
 running. Same time-driven shape as cert rotation and defrag: `ClustersDueEtcdSnapshot` unioned into
 `clustersNeedingWork`, a scalar `etcd_snapshot_at` on the row driving it.
 
-Six things are load-bearing:
+Eight things are load-bearing:
 
 - **It is NOT `backup-controlplane.yml` on a timer.** That play takes a raw copy of `/var/lib/etcd`,
   which is only consistent with etcd stopped - so it removes the etcd manifest, waits for the port to
@@ -907,6 +907,19 @@ Six things are load-bearing:
   least afford it. Retention (`PruneEtcdSnapshots`) is the mirror image - best-effort, never an error,
   and it clamps `Retain` to at least 1, because a retention policy that deletes the last backup is not
   one.
+- **A backup does not close the cluster.** The live pages, the terminal and the tunnel gate on
+  `domain.Phase.Serving` - Ready *or* `SnapshottingEtcd` - because nothing is stopped; gating them on
+  Ready alone blanked the portal for every cluster several times a day. It covers what runs *inside* a
+  cluster only: whatever changes the cluster itself, or schedules work on it, asks for `PhaseReady`,
+  and the phases that do interrupt a control plane (cert rotation, defrag) are deliberately left out.
+- **A failed attempt gives the cluster back** (`settleMaintenance`), and so does a failed cert rotation
+  or defrag: the cluster returns to Ready with a recorded retry (`Cluster.MaintenanceRetries` - a
+  minute, doubling up to an hour) and the step returns no error. Keeping it in the phase until an
+  attempt succeeded put it out of reach of everything that waits for Ready: the user's changes, the
+  health sweep (so the check below could never report a failing backup) and automatic repair - a
+  control plane that died just as its backup came due was never repaired. The exception is a step cut
+  short because its worker is stopping: that says nothing about the cluster, so the phase stays and
+  the next worker carries on.
 
 Restore (`restore-etcd-snapshot.yml`) is a **different play** from `restore-controlplane.yml`: a
 snapshot is not a data directory, it has to be materialised by `etcdutl snapshot restore`, which must
@@ -914,9 +927,9 @@ be told the member's identity (`--name`, `--initial-cluster`, `--initial-adverti
 a snapshot carries none. `etcdutl` lives only inside the etcd image and there is no cluster left to
 `kubectl exec` into, so the image is run directly through `ctr` - its tag read from the just-restored
 static-pod manifest, so the restore uses the same binary that wrote the snapshot. The health panel
-gains an `etcd-backup` check (degraded past 2× the interval) because the classic way a backup fails is
-silently. *Production would* ship the payload to object storage under a KMS-backed key with its own
-retention and audit policy.
+gains an `etcd-backup` check (degraded past 2× the interval, or after three failures in a row) because
+the classic way a backup fails is silently. *Production would* ship the payload to object storage under
+a KMS-backed key with its own retention and audit policy.
 
 ## Automatic cluster and node repair
 

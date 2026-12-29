@@ -273,13 +273,26 @@ func (o *River) enqueueDue(ctx context.Context) {
 		// ClusterID uniqueness - so without help the teardown wouldn't run until that backed-off
 		// retry finally fires. Pull the parked job forward instead: the worker re-reads the cluster
 		// and sees Phase=Deleting, so it destroys now. Delete supersedes whatever step was failing,
-		// so bypassing its backoff is correct, not a hot-loop - and only Deleting is expedited, so a
-		// still-converging cluster keeps its backoff and doesn't hammer the infra every tick.
-		if c.Phase == domain.PhaseDeleting && res.UniqueSkippedAsDuplicate && jobParkedInFuture(res.Job) {
+		// so bypassing its backoff is correct, not a hot-loop - and only the phases in expedited get
+		// this, so a still-converging cluster keeps its backoff and doesn't hammer the infra every tick.
+		if expedited(c.Phase) && res.UniqueSkippedAsDuplicate && jobParkedInFuture(res.Job) {
 			if _, err := o.client.JobRetry(ctx, res.Job.ID); err != nil {
-				o.log.Error("river enqueue: expedite delete", "cluster", c.ID, "job", res.Job.ID, "err", err)
+				o.log.Error("river enqueue: expedite", "cluster", c.ID, "phase", c.Phase, "job", res.Job.ID, "err", err)
 			}
 		}
+	}
+}
+
+// expedited reports whether a job parked in this phase is pulled forward: a delete, for the reason
+// above, and periodic maintenance. A failed attempt at that puts the cluster back to Ready and parks
+// nothing (settleMaintenance), so a job found parked there comes from a version that did - by up to
+// days, with every change to the cluster waiting behind it.
+func expedited(p domain.Phase) bool {
+	switch p {
+	case domain.PhaseDeleting, domain.PhaseRenewingCerts, domain.PhaseDefragmentingEtcd, domain.PhaseSnapshottingEtcd:
+		return true
+	default:
+		return false
 	}
 }
 

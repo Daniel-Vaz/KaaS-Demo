@@ -5,12 +5,14 @@ import (
 	"errors"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Daniel-Vaz/KaaS-demo/internal/config"
 	"github.com/Daniel-Vaz/KaaS-demo/internal/domain"
 	"github.com/Daniel-Vaz/KaaS-demo/internal/store/postgres"
+	"github.com/riverqueue/river"
 )
 
 // Only a step that failed because its worker was stopping is handed back. A step that ran out of time
@@ -137,5 +139,65 @@ func TestStoppedWorkerHandsItsClusterOver(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("the next worker never picked the cluster up")
 		}
+	}
+}
+
+// TestParkedMaintenanceIsPickedUp: versions that kept a cluster in its phase after a failed backup left
+// its job parked for hours. An update has to release such a cluster, not wait for the job to come up.
+// A cluster that is being built keeps its backoff.
+func TestParkedMaintenanceIsPickedUp(t *testing.T) {
+	dsn := os.Getenv("KAAS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set KAAS_TEST_DATABASE_URL to a throwaway Postgres database to run this")
+	}
+	ctx := context.Background()
+	st, err := postgres.New(ctx, dsn, "../../migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	r, _ := newTestReconciler(t)
+	r.Store = st
+	queue, err := newRiver(ctx, st.Pool(), r, r.Log, 10*time.Minute, stopGrace)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	add := func(phase domain.Phase) string {
+		id := "parked-" + strings.ToLower(string(phase)) + "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+		if err := st.CreateCluster(&domain.Cluster{
+			ID: id, Name: id, K8sVersion: "1.36.2", Size: "small", CNI: "cilium", ControlPlanes: 1,
+			Provider: domain.ProviderVSphere, Phase: phase, Generation: 1, ObservedGeneration: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := queue.client.Insert(ctx, ReconcileArgs{ClusterID: id}, &river.InsertOpts{
+			Queue: river.QueueDefault, ScheduledAt: time.Now().Add(18 * time.Hour),
+			UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: uniqueActiveStates},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	stuck, building := add(domain.PhaseSnapshottingEtcd), add(domain.PhaseInfraReady)
+
+	if err := queue.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer queue.Stop()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		c, err := st.GetCluster(stuck)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.Phase == domain.PhaseReady {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the cluster is still %s, waiting for its parked job", c.Phase)
+		}
+	}
+	if c, err := st.GetCluster(building); err != nil || c.Phase != domain.PhaseInfraReady {
+		t.Fatalf("a cluster being built lost its backoff: %s (%v)", c.Phase, err)
 	}
 }

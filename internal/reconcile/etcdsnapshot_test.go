@@ -148,8 +148,8 @@ func TestFailedSnapshotDoesNotAdvanceTheCadence(t *testing.T) {
 	if err := r.reconcileOne(context.Background(), c); err != nil { // Ready -> SnapshottingEtcd
 		t.Fatal(err)
 	}
-	if err := r.reconcileOne(context.Background(), c); err == nil {
-		t.Fatal("a failed snapshot did not fail the reconcile step")
+	if err := r.reconcileOne(context.Background(), c); err != nil {
+		t.Fatalf("a failed snapshot failed the reconcile step: %v", err)
 	}
 	if c.EtcdSnapshotAt != nil {
 		t.Fatal("cadence marker advanced despite the snapshot failing")

@@ -64,6 +64,7 @@ func (r *Reconciler) reconcileSnapshot(ctx context.Context, c *domain.Cluster) (
 	detail = fmt.Sprintf("etcd revision %d · %s sealed", snap.Revision, domain.HumanBytes(snap.SizeBytes))
 
 	r.pruneSnapshots(c)
+	c.Phase = domain.PhaseReady
 	return nil
 }
 

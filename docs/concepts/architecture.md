@@ -137,7 +137,8 @@ comes due, the cluster leaves `Ready` for the appropriate phase and returns:
 | `Deleting` → `Deleted` | the cluster was deleted |
 
 The last five are what make the platform *keep* clusters healthy - see [Keeping clusters
-healthy](keeping-clusters-healthy.md).
+healthy](keeping-clusters-healthy.md). A backup, renewal or defragmentation that fails goes back to
+`Ready` as well and is retried after a pause, so it never holds up a change or a repair.
 
 ## Reconciliation and the job queue
 

@@ -120,6 +120,10 @@ func CertCheck(c *domain.Cluster) domain.HealthCheck {
 	}
 }
 
+// failingBackups is how many backups have to fail in a row before the check says so. The first retries
+// come within minutes, so this tells a broken backup from a blip soon after it starts.
+const failingBackups = 3
+
 // BackupCheck reports whether the cluster's control-plane backups are actually happening, derived -
 // like CertCheck and EtcdStoreCheck - from stored observed state rather than a live probe, so the
 // fake and the real checker report it identically.
@@ -127,7 +131,9 @@ func CertCheck(c *domain.Cluster) domain.HealthCheck {
 // It exists because THE CLASSIC WAY A BACKUP FAILS IS SILENTLY. A snapshot that errors every time
 // leaves no trace on a healthy-looking cluster: the phase settles back to Ready, the timeline scrolls
 // past, and the fact that there is nothing to restore from is discovered during the recovery. The
-// staleness of the newest snapshot is the one signal that makes that visible before it matters.
+// staleness of the newest snapshot is the one signal that makes that visible before it matters - joined
+// by the failure count, which does not have to wait for a backup to grow old and is the only sign there
+// is on a cluster that never had one.
 //
 // Degraded rather than unhealthy when stale: the cluster is serving perfectly well. What is broken
 // is its recoverability, which is a different and slower emergency.
@@ -135,7 +141,12 @@ func BackupCheck(c *domain.Cluster, p domain.EtcdSnapshotPolicy) domain.HealthCh
 	if !p.Enabled {
 		return Check(CheckBackup, domain.HealthUnknown, "automatic control-plane backups are disabled")
 	}
+	failures := c.MaintenanceRetries[domain.MaintenanceBackup].Failures
 	if c.EtcdSnapshotAt == nil {
+		if failures >= failingBackups {
+			return Check(CheckBackup, domain.HealthDegraded, fmt.Sprintf(
+				"no control-plane backup yet: the last %d attempts failed - this cluster may not be recoverable", failures))
+		}
 		// Not yet degraded: every cluster is in this state between being created and its first
 		// snapshot, and a check that goes red on every new cluster is a check people learn to ignore.
 		return Check(CheckBackup, domain.HealthUnknown, "no control-plane backup taken yet")
@@ -147,6 +158,10 @@ func BackupCheck(c *domain.Cluster, p domain.EtcdSnapshotPolicy) domain.HealthCh
 		return Check(CheckBackup, domain.HealthDegraded, fmt.Sprintf(
 			"newest control-plane backup is %s old, past the %s cadence - this cluster may not be recoverable",
 			domain.HumanDuration(age), domain.HumanDuration(p.Interval)))
+	}
+	if failures >= failingBackups {
+		return Check(CheckBackup, domain.HealthDegraded, fmt.Sprintf(
+			"the last %d control-plane backups failed - the newest good one is %s old", failures, domain.HumanDuration(age)))
 	}
 	return Check(CheckBackup, domain.HealthHealthy,
 		fmt.Sprintf("control-plane backup taken %s ago", domain.HumanDuration(age)))

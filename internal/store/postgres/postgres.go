@@ -108,7 +108,7 @@ const clusterCols = `id, name, size, network_cidr, pod_cidr, svc_cidr, bundle, o
 	dns_domain, apps_domain, dns_wired, storage_disk_gb, storage_wired,
 	etcd_db_bytes, etcd_db_in_use_bytes, etcd_quota_bytes, etcd_alarms, etcd_members,
 	etcd_observed_at, etcd_defragged_at, etcd_snapshot_at, repair, repair_observed_at,
-	vault_wired, registry_wired, registry_robot_not_after`
+	vault_wired, registry_wired, registry_robot_not_after, maintenance_retries`
 
 // etcdCols is the tail of clusterCols carrying domain.Cluster.Etcd, and etcdSet its assignment list
 // for the two UPDATE statements. Kept as constants next to etcdArgs/scanEtcd so the column order,
@@ -131,10 +131,10 @@ func updateArgs(c *domain.Cluster) []any {
 		c.CertNotAfter, c.LoadBalancerIP, c.GatewayWired, c.DNSDomain, c.AppsDomain, c.DNSWired,
 		c.StorageDiskGB, c.StorageWired,
 	}, append(etcdArgs(c), repairArgs(c)...)...)
-	// The integration columns are appended LAST (params $46-$48, after etcdSet's $45) so the
-	// etcd/repair positional block stays put - the same "new columns go at the end" rule as the
-	// migration's ADD COLUMN.
-	return append(args, c.VaultWired, c.RegistryWired, c.RegistryRobotNotAfter)
+	// Newer columns are appended LAST (params $46-$49, after etcdSet's $45) so the etcd/repair
+	// positional block stays put - the same "new columns go at the end" rule as the migration's ADD
+	// COLUMN.
+	return append(args, c.VaultWired, c.RegistryWired, c.RegistryRobotNotAfter, retriesJSON(c.MaintenanceRetries))
 }
 
 // etcdArgs flattens domain.Cluster.Etcd into its seven columns. A nil status (never observed) writes
@@ -193,12 +193,12 @@ func (s *Store) CreateCluster(c *domain.Cluster) error {
 		staticIPsJSON(c.StaticIPs), c.CertNotAfter, c.LoadBalancerIP, c.GatewayWired,
 		c.DNSDomain, c.AppsDomain, c.DNSWired, c.StorageDiskGB, c.StorageWired,
 	}, append(etcdArgs(c), repairArgs(c)...)...)
-	// Last columns, params $47-$49 (see clusterCols / updateArgs).
-	args = append(args, c.VaultWired, c.RegistryWired, c.RegistryRobotNotAfter)
+	// Last columns, params $47-$50 (see clusterCols / updateArgs).
+	args = append(args, c.VaultWired, c.RegistryWired, c.RegistryRobotNotAfter, retriesJSON(c.MaintenanceRetries))
 	_, err = tx.Exec(ctx, `INSERT INTO clusters (`+clusterCols+`)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,
 			$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,
-			$44,$45,$46,$47,$48,$49)`, args...)
+			$44,$45,$46,$47,$48,$49,$50)`, args...)
 	if err != nil {
 		return fmt.Errorf("postgres: insert cluster: %w", err)
 	}
@@ -224,7 +224,7 @@ func (s *Store) UpdateCluster(c *domain.Cluster) error {
 		ip_mode=$24, net_gateway=$25, net_dns=$26, static_ips=$27, cert_not_after=$28,
 		load_balancer_ip=$29, gateway_wired=$30, dns_domain=$31, apps_domain=$32,
 		dns_wired=$33, storage_disk_gb=$34, storage_wired=$35, `+etcdSet+`, vault_wired=$46,
-		registry_wired=$47, registry_robot_not_after=$48 WHERE id=$1`,
+		registry_wired=$47, registry_robot_not_after=$48, maintenance_retries=$49 WHERE id=$1`,
 		updateArgs(c)...)
 	if err != nil {
 		return fmt.Errorf("postgres: update cluster: %w", err)
@@ -272,7 +272,7 @@ func (s *Store) UpdateClusterUnlessSuperseded(c *domain.Cluster) error {
 		ip_mode=$24, net_gateway=$25, net_dns=$26, static_ips=$27, cert_not_after=$28,
 		load_balancer_ip=$29, gateway_wired=$30, dns_domain=$31, apps_domain=$32,
 		dns_wired=$33, storage_disk_gb=$34, storage_wired=$35, `+etcdSet+`, vault_wired=$46,
-		registry_wired=$47, registry_robot_not_after=$48
+		registry_wired=$47, registry_robot_not_after=$48, maintenance_retries=$49
 		WHERE id=$1 AND generation=$12`,
 		updateArgs(c)...)
 	if err != nil {
@@ -340,9 +340,17 @@ func (s *Store) ClustersNeedingWork() ([]*domain.Cluster, error) {
 // the clusters the generation-driven ClustersNeedingWork misses - a Ready idle cluster is otherwise
 // never re-reconciled - so the reconciler unions this set in when automatic rotation is enabled.
 func (s *Store) ClustersDueCertRenewal(cutoff time.Time) ([]*domain.Cluster, error) {
+	return s.clustersDue(domain.MaintenanceCerts, `cert_not_after IS NULL OR cert_not_after < $1`, cutoff)
+}
+
+// clustersDue is the query behind the three maintenance scans, and domain.Cluster.MaintenanceDue in
+// SQL: once an operation has failed on a cluster its recorded retry decides alone, and otherwise the
+// operation's own condition on $1 does.
+func (s *Store) clustersDue(kind domain.MaintenanceKind, due string, cutoff time.Time) ([]*domain.Cluster, error) {
 	return s.queryClusters(`SELECT `+clusterCols+` FROM clusters
 		WHERE phase = 'Ready' AND observed_generation = generation
-		  AND (cert_not_after IS NULL OR cert_not_after < $1)`, cutoff)
+		  AND CASE WHEN maintenance_retries ? $2 THEN (maintenance_retries->$2->>'at')::timestamptz <= $3
+		      ELSE `+due+` END`, cutoff, string(kind), time.Now())
 }
 
 // ClustersDueEtcdMaintenance returns Ready, converged clusters whose etcd backend store has never
@@ -352,9 +360,7 @@ func (s *Store) ClustersDueCertRenewal(cutoff time.Time) ([]*domain.Cluster, err
 // itself, while an etcd store drifts and this one re-fires every interval forever. That is why the
 // interval is coarse (hours) and why the Ready-tick ranks etcd work last.
 func (s *Store) ClustersDueEtcdMaintenance(cutoff time.Time) ([]*domain.Cluster, error) {
-	return s.queryClusters(`SELECT `+clusterCols+` FROM clusters
-		WHERE phase = 'Ready' AND observed_generation = generation
-		  AND (etcd_observed_at IS NULL OR etcd_observed_at < $1)`, cutoff)
+	return s.clustersDue(domain.MaintenanceEtcd, `etcd_observed_at IS NULL OR etcd_observed_at < $1`, cutoff)
 }
 
 // ClustersDueEtcdSnapshot returns Ready, converged clusters that have never been snapshotted or were
@@ -363,9 +369,7 @@ func (s *Store) ClustersDueEtcdMaintenance(cutoff time.Time) ([]*domain.Cluster,
 // again the moment the interval elapses, forever, which is what makes the interval the real bound on
 // how much a restore can lose.
 func (s *Store) ClustersDueEtcdSnapshot(cutoff time.Time) ([]*domain.Cluster, error) {
-	return s.queryClusters(`SELECT `+clusterCols+` FROM clusters
-		WHERE phase = 'Ready' AND observed_generation = generation
-		  AND (etcd_snapshot_at IS NULL OR etcd_snapshot_at < $1)`, cutoff)
+	return s.clustersDue(domain.MaintenanceBackup, `etcd_snapshot_at IS NULL OR etcd_snapshot_at < $1`, cutoff)
 }
 
 // ClustersDueRepair returns Ready, converged clusters whose repair state has never been refreshed or
@@ -1218,12 +1222,15 @@ func scanCluster(row scanRow) (*domain.Cluster, error) {
 		&etcd.DBBytes, &etcd.DBInUseBytes, &etcd.QuotaBytes, &etcd.Alarms, &etcd.Members,
 		&etcdObservedAt, &etcd.DefraggedAt,
 		&c.EtcdSnapshotAt, &repairBlob, &repairObservedAt, &c.VaultWired,
-		&c.RegistryWired, &c.RegistryRobotNotAfter); err != nil {
+		&c.RegistryWired, &c.RegistryRobotNotAfter, &c.MaintenanceRetries); err != nil {
 		return nil, err
 	}
 	c.Phase = domain.Phase(phase)
 	if len(c.StaticIPs) == 0 {
 		c.StaticIPs = nil // keep the empty JSONB '{}' indistinguishable from unset
+	}
+	if len(c.MaintenanceRetries) == 0 {
+		c.MaintenanceRetries = nil
 	}
 	// A NULL etcd_observed_at is the "never observed" signal (the columns around it are NOT NULL and
 	// default to zero), so it - not the sizes - decides whether the cluster carries an EtcdStatus at
@@ -1256,6 +1263,14 @@ func scanCluster(row scanRow) (*domain.Cluster, error) {
 func staticIPsJSON(m map[string]string) map[string]string {
 	if m == nil {
 		return map[string]string{}
+	}
+	return m
+}
+
+// retriesJSON does the same for maintenance_retries.
+func retriesJSON(m map[domain.MaintenanceKind]domain.MaintenanceRetry) map[domain.MaintenanceKind]domain.MaintenanceRetry {
+	if m == nil {
+		return map[domain.MaintenanceKind]domain.MaintenanceRetry{}
 	}
 	return m
 }

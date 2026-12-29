@@ -497,6 +497,12 @@ type Cluster struct {
 	// instead of a per-tick aggregate over a table of multi-megabyte rows. nil means never.
 	EtcdSnapshotAt *time.Time `json:"etcd_snapshot_at,omitempty"`
 
+	// MaintenanceRetries holds the periodic operations that last failed, and when each is tried again.
+	// It is what lets such a cluster go back to Ready in the meantime: changes, health checks and
+	// automatic repair all wait for Ready, so a cluster kept in the failed phase was out of reach of
+	// the very repair that would have let it succeed. The next success clears the entry.
+	MaintenanceRetries map[MaintenanceKind]MaintenanceRetry `json:"maintenance_retries,omitempty"`
+
 	// Repair is the platform's durable memory of what is wrong with this cluster's nodes and what it
 	// has already tried about it - the state automatic repair reasons over (see RepairPolicy). It is
 	// observed state, not desired: repair converges a cluster TOWARD its desired state and never
@@ -811,11 +817,8 @@ func (c *Cluster) UpgradePending() bool {
 // for clusters that predate the feature; the Ready-tick observes and stamps it, only renewing if it
 // turns out to be within the window. cutoff is now + the renewal window (see reconcile.certRenewCutoff);
 // callers pass it only when rotation is enabled.
-func (c *Cluster) CertRenewalDue(cutoff time.Time) bool {
-	if c.Phase != PhaseReady || c.ObservedGeneration != c.Generation {
-		return false
-	}
-	return c.CertNotAfter == nil || c.CertNotAfter.Before(cutoff)
+func (c *Cluster) CertRenewalDue(cutoff, now time.Time) bool {
+	return c.MaintenanceDue(MaintenanceCerts, now, c.CertNotAfter == nil || c.CertNotAfter.Before(cutoff))
 }
 
 // Node is one VM.

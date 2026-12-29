@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/Daniel-Vaz/KaaS-demo/internal/domain"
 )
@@ -131,5 +132,21 @@ func TestMemoryListClustersByOwner(t *testing.T) {
 	none, _ := m.ListClustersByOwner("carol")
 	if len(none) != 0 {
 		t.Fatalf("carol owns %d clusters, want 0", len(none))
+	}
+}
+
+// TestMemoryClusterIsACopy: the reconciler edits a cluster's maintenance record in place, so a copy
+// that shared it with the store would change the stored cluster without an update.
+func TestMemoryClusterIsACopy(t *testing.T) {
+	s := NewMemory()
+	c := &domain.Cluster{ID: "c1", Name: "c1", Phase: domain.PhaseReady}
+	c.MaintenanceFailed(domain.MaintenanceBackup, time.Now())
+	if err := s.CreateCluster(c); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.GetCluster("c1")
+	delete(got.MaintenanceRetries, domain.MaintenanceBackup)
+	if again, _ := s.GetCluster("c1"); again.MaintenanceRetries[domain.MaintenanceBackup].Failures != 1 {
+		t.Fatalf("the stored record changed without an update: %+v", again.MaintenanceRetries)
 	}
 }

@@ -116,3 +116,55 @@ func TestParseMaintenanceWindowErrors(t *testing.T) {
 		t.Error("ParseMaintenanceWindow accepted an unknown timezone")
 	}
 }
+
+// TestMaintenanceRetryPace: a blip is retried within a minute, a lasting fault is left more and more
+// alone, and nothing waits longer than an hour.
+func TestMaintenanceRetryPace(t *testing.T) {
+	now := time.Now()
+	c := &Cluster{Phase: PhaseReady}
+	for i, want := range []time.Duration{1, 2, 4, 8, 16, 32, 60, 60} {
+		if got := c.MaintenanceFailed(MaintenanceBackup, now); got != want*time.Minute {
+			t.Errorf("failure %d: wait %s, want %s", i+1, got, want*time.Minute)
+		}
+	}
+	if got := c.MaintenanceRetries[MaintenanceBackup]; got.Failures != 8 || !got.At.Equal(now.Add(time.Hour)) {
+		t.Errorf("recorded %+v, want 8 failures and a retry in an hour", got)
+	}
+}
+
+// TestMaintenanceDueAfterFailure: the recorded retry decides alone, in both directions, for the
+// operation that failed and for no other.
+func TestMaintenanceDueAfterFailure(t *testing.T) {
+	now := time.Now()
+	c := &Cluster{Phase: PhaseReady}
+	wait := c.MaintenanceFailed(MaintenanceBackup, now)
+
+	for _, ordinarily := range []bool{true, false} {
+		if c.MaintenanceDue(MaintenanceBackup, now.Add(wait-time.Second), ordinarily) {
+			t.Errorf("due before its retry (ordinarily due: %v)", ordinarily)
+		}
+		if !c.MaintenanceDue(MaintenanceBackup, now.Add(wait), ordinarily) {
+			t.Errorf("not due at its retry (ordinarily due: %v)", ordinarily)
+		}
+		if got := c.MaintenanceDue(MaintenanceEtcd, now, ordinarily); got != ordinarily {
+			t.Errorf("a failed backup changed etcd maintenance: due %v, want %v", got, ordinarily)
+		}
+	}
+
+	busy := *c
+	busy.Phase = PhaseUpdating
+	if busy.MaintenanceDue(MaintenanceBackup, now.Add(wait), true) {
+		t.Error("due on a cluster that is not Ready")
+	}
+	changed := *c
+	changed.Generation = 2
+	if changed.MaintenanceDue(MaintenanceBackup, now.Add(wait), true) {
+		t.Error("due on a cluster with a change waiting")
+	}
+
+	// Turning the feature off stops the retries too.
+	later := now.Add(wait)
+	if c.EtcdSnapshotDue(EtcdSnapshotPolicy{}, later) {
+		t.Error("a retry outlived turning backups off")
+	}
+}

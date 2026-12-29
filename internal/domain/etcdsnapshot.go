@@ -102,10 +102,7 @@ func (p EtcdSnapshotPolicy) SnapshotDue(last *time.Time, now time.Time) bool {
 // capture a cluster that is half-way between two bundles, which is the one state nobody wants to
 // restore to.
 func (c *Cluster) EtcdSnapshotDue(p EtcdSnapshotPolicy, now time.Time) bool {
-	if c.Phase != PhaseReady || c.ObservedGeneration != c.Generation {
-		return false
-	}
-	return p.SnapshotDue(c.EtcdSnapshotAt, now)
+	return p.Enabled && c.MaintenanceDue(MaintenanceBackup, now, p.SnapshotDue(c.EtcdSnapshotAt, now))
 }
 
 // RestorableSnapshot picks the snapshot a recovery should use from a cluster's stored set, newest

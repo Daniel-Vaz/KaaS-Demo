@@ -114,6 +114,14 @@ KubeHarbor handles this in two halves:
 Defragmentation briefly blocks the member it runs on, so it refuses to proceed while any member is
 unreachable, and respects a configurable [maintenance window](../deploy/configuration.md).
 
+## When maintenance fails
+
+A backup, a certificate renewal or a defragmentation that fails does not hold the cluster up. It goes
+back to `Ready` and is tried again after a pause that grows from a minute to an hour, while your
+changes, the health checks and automatic repair carry on. Each failure is on the
+[Activity tab](../portal/managing-clusters.md#activity) with its reason, and three failed backups in a
+row turn the backup check `degraded`.
+
 ## The common thread
 
 None of these are cron jobs bolted onto the side. Each is desired state ("certs valid for at least the

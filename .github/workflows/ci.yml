@@ -57,9 +57,9 @@ jobs:
             exit 1
           fi
       # A worker that is stopped mid-step must hand its clusters over to the next one and then exit, and
-      # only a real database can show that. The image is the one Compose deploys, so there is no second
-      # version to bump.
-      - name: Start Postgres for the shutdown tests
+      # only a real database can show that, as well as whether the queries written in SQL pick the right
+      # clusters. The image is the one Compose deploys, so there is no second version to bump.
+      - name: Start Postgres for the tests that need one
         run: |
           docker run -d -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD=ci \
             "$(sed -n 's/^ *image: *\(.*\/postgres:.*\)$/\1/p' deploy/compose.yaml)"

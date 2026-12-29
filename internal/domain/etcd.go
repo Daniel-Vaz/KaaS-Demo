@@ -167,10 +167,7 @@ func (p EtcdDefragPolicy) ObservationDue(s *EtcdStatus, now time.Time) bool {
 // converged cluster qualifies, so etcd maintenance never races an in-flight transition (an upgrade
 // restarts every control plane anyway, and a defrag mid-upgrade is asking for it).
 func (c *Cluster) EtcdMaintenanceDue(p EtcdDefragPolicy, now time.Time) bool {
-	if c.Phase != PhaseReady || c.ObservedGeneration != c.Generation {
-		return false
-	}
-	return p.ObservationDue(c.Etcd, now)
+	return p.Enabled && c.MaintenanceDue(MaintenanceEtcd, now, p.ObservationDue(c.Etcd, now))
 }
 
 // HumanBytes renders a byte count the way an operator reads it, for events and health summaries.

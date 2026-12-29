@@ -1,0 +1,11 @@
+-- 0035_maintenance_retries.sql - what a cluster remembers about periodic maintenance that failed
+-- (domain.Cluster.MaintenanceRetries): per operation, how often in a row and when to try it again.
+--
+-- Without it a cluster whose backup, certificate renewal or defragmentation failed had to stay in that
+-- phase until an attempt succeeded, because leaving it would have made the same work due again at once.
+-- Changes, health checks and automatic repair all wait for Ready, so one operation that could not
+-- succeed held up everything else - including the repair that would have let it succeed.
+--
+-- One JSONB object keyed by operation rather than two columns for each: the scans that read it look at
+-- a handful of live clusters, and the next kind of maintenance needs no migration.
+ALTER TABLE clusters ADD COLUMN IF NOT EXISTS maintenance_retries JSONB NOT NULL DEFAULT '{}';

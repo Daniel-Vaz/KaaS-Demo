@@ -157,3 +157,69 @@ func parseClock(s string) (int, error) {
 	}
 	return t.Hour()*60 + t.Minute(), nil
 }
+
+// MaintenanceKind names one of the periodic operations the platform runs on a healthy cluster.
+type MaintenanceKind string
+
+const (
+	MaintenanceCerts  MaintenanceKind = "certs"
+	MaintenanceBackup MaintenanceKind = "backup"
+	MaintenanceEtcd   MaintenanceKind = "etcd"
+)
+
+// Title is what an event calls the operation.
+func (k MaintenanceKind) Title() string {
+	switch k {
+	case MaintenanceCerts:
+		return "certificate renewal"
+	case MaintenanceBackup:
+		return "control-plane backup"
+	case MaintenanceEtcd:
+		return "etcd maintenance"
+	default:
+		return string(k)
+	}
+}
+
+// MaintenanceRetry is what a cluster remembers about a periodic operation that failed.
+type MaintenanceRetry struct {
+	Failures int       `json:"failures"` // in a row
+	At       time.Time `json:"at"`       // when to try again
+}
+
+// maxMaintenanceWait bounds the pause between two attempts. Low enough that a cluster which becomes
+// reachable again is backed up within the hour, high enough that one which never does is not kept busy.
+const maxMaintenanceWait = time.Hour
+
+// MaintenanceFailed records that a periodic operation failed and returns how long to leave it alone:
+// a minute, doubling with every failure in a row.
+func (c *Cluster) MaintenanceFailed(kind MaintenanceKind, now time.Time) time.Duration {
+	failures := c.MaintenanceRetries[kind].Failures + 1
+	wait := time.Minute
+	for i := 1; i < failures && wait < maxMaintenanceWait; i++ {
+		wait *= 2
+	}
+	wait = min(wait, maxMaintenanceWait)
+	if c.MaintenanceRetries == nil {
+		c.MaintenanceRetries = map[MaintenanceKind]MaintenanceRetry{}
+	}
+	c.MaintenanceRetries[kind] = MaintenanceRetry{Failures: failures, At: now.Add(wait)}
+	return wait
+}
+
+// MaintenanceDue reports whether a periodic operation should run on this cluster now. Only a Ready,
+// converged cluster qualifies, so maintenance never races an in-flight transition. due is the
+// operation's own answer - no backup for six hours, say.
+//
+// After a failure the recorded retry decides alone. It has to hold the operation back, because what
+// made it due has not changed; and it has to bring it back, because for etcd it HAS changed: the
+// observation that asked for a defragmentation is fresh, so the next one is hours away.
+func (c *Cluster) MaintenanceDue(kind MaintenanceKind, now time.Time, due bool) bool {
+	if c.Phase != PhaseReady || c.ObservedGeneration != c.Generation {
+		return false
+	}
+	if retry, failed := c.MaintenanceRetries[kind]; failed {
+		return !now.Before(retry.At)
+	}
+	return due
+}
