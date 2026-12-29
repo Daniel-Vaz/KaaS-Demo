@@ -178,11 +178,12 @@ vault:
   #
   # WARNING - dev mode's storage is IN-MEMORY, so every restart of this pod destroys the `kaas` mount
   # and every policy the platform wrote, while Postgres goes on believing the work was done:
-  # Cluster.VaultWired latches and nothing in Vault clears it, and EnsurePlatform only runs at leader
-  # startup.
+  # Cluster.VaultWired latches and nothing in Vault clears it, and EnsurePlatform is not repeated once
+  # it has worked.
   # The symptom is a "View in Vault" handoff whose token Vault accepts and which grants nothing (the
   # API now refuses to mint it instead - see hcvault.MintUserToken). Recovery is to restart the worker
-  # and clear the marker: `update clusters set vault_wired=false where phase='ready';`.
+  # and have every cluster wired again:
+  # `update clusters set vault_wired=false, generation=generation+1 where phase='Ready';`.
   #
   # The compose deployment fixed this with a file backend and an init/unseal entrypoint
   # (deploy/vault/). The equivalent here is server.standalone + server.dataStorage, which is NOT set by

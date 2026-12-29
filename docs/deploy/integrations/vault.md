@@ -79,10 +79,10 @@ all demoable under `make up-fake` with no Vault at all.
 
 Vault's state must outlive its container, because `VaultWired` **latches**: once a cluster is wired,
 only adding the external-secrets add-on back to it clears the marker, so the reconcile loop does not
-re-provision its path by itself. `EnsurePlatform` (the
-mount, the admin policy, the auth backend) is likewise logged-not-fatal and runs only at leader
-startup. So if Vault loses its data - the `vaultdata` volume removed, an external Vault rebuilt, or a
-Helm deployment left on the subchart's in-memory dev mode - restarting things is not enough.
+re-provision its path by itself. `EnsurePlatform` (the mount, the admin policy, the auth backend) is
+repeated only until it has worked once. So if Vault loses its data - the `vaultdata` volume removed, an
+external Vault rebuilt, or the pod of a Helm deployment replaced, whose bundled Vault runs in memory -
+restarting things is not enough.
 
 The symptom is the **Secrets page's "View in Vault" button**: Vault will happily issue a token naming a
 policy it does not have, and the Vault UI then rejects it with
@@ -94,13 +94,18 @@ preflight capability check returned 403, please ensure client's policies grant a
 The API now refuses to mint such a token and returns that reason instead, so the failure surfaces in
 the portal rather than one UI away. To recover:
 
-```bash
-podman restart kaas-worker    # re-runs EnsurePlatform: the mount, kaas-admin, the auth backend
-psql "$DATABASE_URL" -c "update clusters set vault_wired=false where phase='ready';"
-```
+1. Restart the platform, so that the worker re-runs `EnsurePlatform`: `make restart`, or
+   `kubectl rollout restart deployment/kaas-worker` on Kubernetes.
+2. Run this in the platform's database, with `make psql`, or on Kubernetes with
+   `kubectl exec -it kaas-postgres-0 -- psql -U kaas -d kaas`:
 
-Clearing the marker makes the next reconcile tick re-run `EnsureCluster` per cluster, rewriting its
-policies, KV subtree and ESO auth role. It is idempotent and touches no secret **data** - only
+   ```sql
+   update clusters set vault_wired=false, generation=generation+1 where phase='Ready';
+   ```
+
+Each Ready cluster then goes through one update, in which `EnsureCluster` rewrites its policies, KV
+subtree and ESO auth role. The generation has to move too: a Ready cluster is not looked at until it
+has changed. All of it is idempotent and touches no secret **data** - only
 `releaseVault`, on delete, ever removes that. Secrets written to a Vault whose storage was lost are
 gone with it; this restores the paths and access, not their contents.
 

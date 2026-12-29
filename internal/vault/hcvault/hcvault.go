@@ -365,8 +365,8 @@ func (c *Client) assertPoliciesExist(ctx context.Context, policies []string) err
 		if code == http.StatusNotFound {
 			return fmt.Errorf("hcvault: Vault at %s has no policy %q, so a token carrying it would grant "+
 				"nothing - the worker's Vault provisioning has not reached this Vault (check that the "+
-				"worker runs KAAS_VAULT=real against the same address, and that Vault has not lost its "+
-				"state; a cluster's policies are rewritten by clearing its vault_wired marker)", c.addr, p)
+				"worker runs KAAS_VAULT=real against the same address; if Vault lost its state, "+
+				"docs/deploy/integrations/vault.md has the steps to recover)", c.addr, p)
 		}
 	}
 	return nil
