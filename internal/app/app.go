@@ -142,8 +142,9 @@ type App struct {
 	// image-reference host and the project naming from it. The credential-bearing fields are the
 	// worker's concern.
 	registrySettings registry.Settings
-	river            *reconcile.River // non-nil when Postgres is configured (durable job queue)
-	kvm              *kvmhost.Host    // where KVM lives; owns the SSH tunnel when it is remote
+	river            *reconcile.River   // non-nil when Postgres is configured (durable job queue)
+	kvm              *kvmhost.Host      // where KVM lives; owns the SSH tunnel when it is remote
+	stopSetUp        context.CancelFunc // ends ensureRegistryAuth's retries; nil when it never started
 	// InfraProviders is the enabled infrastructure-provider list (KAAS_INFRA_PROVIDERS, ordered;
 	// first = default). vsphere holds that provider's deployment-level network/capacity settings.
 	InfraProviders []string
@@ -491,19 +492,33 @@ func New(log *slog.Logger) (*App, error) {
 	// Not fatal, and not on the critical path: a registry that will not take its configuration is a
 	// broken sign-in for the registry's own UI, not a reason to refuse to serve the platform. It is
 	// idempotent, so every API replica writing the same thing is fine.
-	app.ensureRegistryAuth()
+	if app.RegistryAdmin != nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		app.stopSetUp = cancel
+		go app.ensureRegistryAuth(ctx, registryAuthRetry)
+	}
 	return app, nil
 }
 
-// ensureRegistryAuth is the deliberately-quiet half of registry setup - see the call site.
-func (a *App) ensureRegistryAuth() {
-	if a.RegistryAdmin == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	if err := a.RegistryAdmin.EnsureAuth(ctx); err != nil {
-		a.Log.Error("registry: could not configure the registry's authentication", "err", err)
+const registryAuthRetry = time.Minute
+
+// ensureRegistryAuth is the deliberately-quiet half of registry setup - see the call site. It tries
+// until it has worked once: a registry that starts together with the platform (a first `helm install`)
+// answers later than this asks, and nothing else ever writes this configuration.
+func (a *App) ensureRegistryAuth(ctx context.Context, retry time.Duration) {
+	for {
+		attempt, cancel := context.WithTimeout(ctx, 15*time.Second)
+		err := a.RegistryAdmin.EnsureAuth(attempt)
+		cancel()
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		a.Log.Error("registry: could not configure the registry's authentication", "err", err, "retry_in", retry)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(retry):
+		}
 	}
 }
 
@@ -4101,6 +4116,9 @@ func buildStore(log *slog.Logger) (store.Store, error) {
 // Close drains the job queue (if any), tears down the KVM host tunnel, and releases store
 // resources. Safe to call always.
 func (a *App) Close() {
+	if a.stopSetUp != nil {
+		a.stopSetUp()
+	}
 	if a.river != nil {
 		a.river.Stop()
 	}

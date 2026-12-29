@@ -194,8 +194,8 @@ services:
   # It used to run `server -dev`, whose storage is in-memory. That made every restart of this container
   # silently destroy the `kaas` mount and every policy the platform had written, while Postgres went on
   # believing the work was done: Cluster.VaultWired latches and nothing in Vault clears it, so
-  # reconcileVaultWiring never re-ran EnsureCluster, and EnsurePlatform only runs at leader startup. The
-  # user-visible symptom was a "View in Vault" handoff whose token Vault accepted and which granted
+  # reconcileVaultWiring never re-ran EnsureCluster, and EnsurePlatform is not repeated once it has
+  # worked. The user-visible symptom was a "View in Vault" handoff whose token Vault accepted and which granted
   # nothing.
   #
   # The platform creates its own `kaas` KV mount and per-cluster paths/policies on top. On the kaas
@@ -215,9 +215,8 @@ services:
     # the bug the comment above describes. The entrypoint unseals on every boot, so a policy-driven
     # restart brings Vault back usable rather than sealed and waiting for an operator.
     restart: unless-stopped
-    # Unlike dev mode, a configured Vault is briefly sealed while it initialises - and EnsurePlatform is
-    # logged-not-fatal and runs once at leader startup, so a worker that raced it would leave the mount
-    # uncreated until its next restart. Gate the dependents on an unsealed, initialised Vault instead.
+    # Unlike dev mode, a configured Vault is briefly sealed while it initialises. The worker would try its
+    # set-up again, but gating the dependents on an unsealed, initialised Vault spares them the errors.
     healthcheck:
       test: ["CMD-SHELL", "vault status -address=http://127.0.0.1:8200 >/dev/null 2>&1"]
       interval: 3s

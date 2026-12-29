@@ -234,12 +234,12 @@ func (c *Client) EnsureAuth(ctx context.Context) error {
 		return nil
 	}
 	// Harbor refuses to change auth_mode once its own database holds any user, because switching
-	// would orphan them - so this is not a transient failure and retrying never clears it. It is
+	// would orphan them - so this is not a transient failure and retrying alone never clears it. It is
 	// worth naming precisely, since the state that causes it is usually invisible: a single local
 	// account created before the mode was set is enough, and the remedy is to delete those accounts
 	// (the platform's own are recreated) rather than anything about this configuration.
 	if strings.Contains(err.Error(), "auth mode cannot be modified") {
-		return fmt.Errorf("%w - the registry already holds local accounts, and it will not change auth mode while any exist; delete them in the registry's Administration > Users and this will apply on the next start-up", err)
+		return fmt.Errorf("%w - the registry already holds local accounts, and it will not change auth mode while any exist; delete them in the registry's Administration > Users and this will then apply by itself", err)
 	}
 	return err
 }

@@ -576,11 +576,14 @@ entrypoint initialises on first boot and unseals on every boot, then mints a tok
 **Vault's state must outlive its container, because `VaultWired` latches.** Dev mode's storage is
 in-memory, so a restart destroyed the mount and every policy while Postgres went on believing the work
 was done - nothing in Vault clears the marker, so `reconcileVaultWiring` never re-ran `EnsureCluster`, and
-`EnsurePlatform` is logged-not-fatal and runs only at leader startup. The single visible symptom was a
+`EnsurePlatform` is repeated only until it has worked once under the current leader (`setUpAndSweep`; that
+much it must be, because a Vault or Harbor that starts together with the platform - the chart orders
+nothing - is not up yet when the leader first asks). The single visible symptom was a
 "View in Vault" token Vault **accepted** and which granted nothing (Vault issues a token naming a
 policy it does not have). `MintUserToken` now refuses that rather than minting it, and the worker
 gates on Vault being unsealed - but the marker's latch is the thing to remember: a Vault that loses
-its state needs `vault_wired` cleared per cluster, not just a restart. The Fake records state in
+its state needs `vault_wired` cleared per cluster *and* its generation moved (a Ready cluster is not
+looked at until it has changed), not just a restart. The Fake records state in
 memory and logs, so admission, wiring, the Secrets page, and the handoff are all demoable under
 `make up-fake` with no Vault at all.
 

@@ -83,26 +83,35 @@ func (o *River) runSingletons(ctx context.Context) {
 	}
 }
 
-// vaultSyncLoop ensures the platform Vault objects once, then converges the per-user/-group access
-// bindings on a ticker. Leader-only: the identity/policy writes are singleton work (they read the
-// whole users/groups/clusters set and rewrite Vault), so running them once per replica would be
-// wasteful churn - the same reasoning as the GC/metrics/health sweeps.
-func (o *River) vaultSyncLoop(ctx context.Context) {
-	o.rec.EnsureVaultPlatform(ctx)
-	o.rec.SyncVaultAccess(ctx)
-	t := time.NewTicker(vaultSyncInterval)
+// setUpAndSweep creates a central service's platform-wide objects, then converges access to it on a
+// ticker. The set-up is repeated with every sweep until it has worked once. A service that starts
+// together with the platform (a first `helm install`) answers later than the leader asks, and nothing
+// else creates those objects: without Vault's, no cluster gets past InstallingAddons.
+func setUpAndSweep(ctx context.Context, every time.Duration, setUp func(context.Context) error, sweep func(context.Context)) {
+	t := time.NewTicker(every)
 	defer t.Stop()
-	for {
+	for ready := false; ; {
+		if !ready {
+			ready = setUp(ctx) == nil
+		}
+		sweep(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			o.rec.SyncVaultAccess(ctx)
 		}
 	}
 }
 
-// registrySyncLoop ensures the platform registry objects once, then converges the per-user project
+// vaultSyncLoop ensures the platform Vault objects, then converges the per-user/-group access
+// bindings on a ticker. Leader-only: the identity/policy writes are singleton work (they read the
+// whole users/groups/clusters set and rewrite Vault), so running them once per replica would be
+// wasteful churn - the same reasoning as the GC/metrics/health sweeps.
+func (o *River) vaultSyncLoop(ctx context.Context) {
+	setUpAndSweep(ctx, vaultSyncInterval, o.rec.EnsureVaultPlatform, o.rec.SyncVaultAccess)
+}
+
+// registrySyncLoop ensures the platform registry objects, then converges the per-user project
 // memberships on a ticker. Leader-only for the same reason as the Vault sweep: it reads the whole
 // users/groups/clusters set and rewrites the registry's memberships, so running it once per replica
 // would be pure churn.
@@ -112,16 +121,5 @@ func (o *River) vaultSyncLoop(ctx context.Context) {
 // depend on this loop having run - a cluster brought up by a non-leader worker is still configured
 // to pull through the cache.
 func (o *River) registrySyncLoop(ctx context.Context) {
-	o.rec.EnsureRegistryPlatform(ctx)
-	o.rec.SyncRegistryAccess(ctx)
-	t := time.NewTicker(registrySyncInterval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			o.rec.SyncRegistryAccess(ctx)
-		}
-	}
+	setUpAndSweep(ctx, registrySyncInterval, o.rec.EnsureRegistryPlatform, o.rec.SyncRegistryAccess)
 }

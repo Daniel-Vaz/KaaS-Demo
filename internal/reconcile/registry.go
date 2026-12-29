@@ -122,20 +122,23 @@ func (r *Reconciler) releaseRegistry(ctx context.Context, c *domain.Cluster) err
 
 // EnsureRegistryPlatform provisions the platform-wide registry objects (the auth backend mirroring
 // the portal, the library and proxy-cache projects, the upstream registry endpoints, the GC
-// schedule). Called once at leader startup and self-healing on a registry restart.
+// schedule).
 //
 // A failure is logged, not fatal - a registry outage must not stop the reconciler, and cluster
 // bring-up survives it because containerd falls back to the upstream whenever a mirror does not
-// answer. Note what this does NOT do: it hands nothing to the node-trust path, because that path
-// needs no credential and derives everything it uses from the settings alone (see
-// registry.NodeTrust), which is what lets a non-leader replica configure a node's containerd.
-func (r *Reconciler) EnsureRegistryPlatform(ctx context.Context) {
+// answer - and returned so that the next sweep tries again (setUpAndSweep). Note what this does NOT
+// do: it hands nothing to the node-trust path, because that path needs no credential and derives
+// everything it uses from the settings alone (see registry.NodeTrust), which is what lets a non-leader
+// replica configure a node's containerd.
+func (r *Reconciler) EnsureRegistryPlatform(ctx context.Context) error {
 	if r.Registry == nil {
-		return
+		return nil
 	}
-	if err := r.Registry.EnsurePlatform(ctx); err != nil {
+	err := r.Registry.EnsurePlatform(ctx)
+	if err != nil {
 		r.Log.Error("registry: ensure platform", "err", err)
 	}
+	return err
 }
 
 // SyncRegistryAccess converges the registry's per-user project memberships to the platform's current

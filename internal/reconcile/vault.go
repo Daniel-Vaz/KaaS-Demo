@@ -104,16 +104,19 @@ func (r *Reconciler) releaseVault(ctx context.Context, c *domain.Cluster) error 
 }
 
 // EnsureVaultPlatform provisions the platform-wide Vault objects (the KV mount, the auth backend
-// mirroring the portal, the admin policy + group). Idempotent; called once at leader startup and
-// self-healing on a Vault restart. A failure is logged, not fatal - a Vault outage must not stop the
-// reconciler, and the next sweep retries.
-func (r *Reconciler) EnsureVaultPlatform(ctx context.Context) {
+// mirroring the portal, the admin policy + group). Idempotent. A failure is logged, not fatal - a Vault
+// outage must not stop the reconciler - and returned so that the next sweep tries again (setUpAndSweep).
+// Once it has worked it is not repeated until another replica leads, so a Vault that lost its state needs
+// the steps in docs/deploy/integrations/vault.md.
+func (r *Reconciler) EnsureVaultPlatform(ctx context.Context) error {
 	if r.Vault == nil {
-		return
+		return nil
 	}
-	if err := r.Vault.EnsurePlatform(ctx); err != nil {
+	err := r.Vault.EnsurePlatform(ctx)
+	if err != nil {
 		r.Log.Error("vault: ensure platform", "err", err)
 	}
+	return err
 }
 
 // SyncVaultAccess converges Vault's per-user/-group access bindings to the platform's current state.
