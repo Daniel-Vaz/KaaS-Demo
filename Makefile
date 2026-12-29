@@ -283,7 +283,10 @@ helm-lint: ## Lint the chart and render it in every mode (fake / real-remote / r
 	@for s in registry.harbor.enabled harbor.enabled; do \
 		$(HELM) template kaas $(CHART) --set providers=fake --set $$s=true | grep -q goharbor/harbor-core \
 			|| { echo "$$s=true does not deploy the bundled Harbor" >&2; exit 1; }; done
-	@echo "  checked: no self-modifying webhook, no shared volume in simulation mode, Harbor off until switched on"
+	@if $(HELM) template kaas $(CHART) --set providers=fake -s templates/postgres.yaml \
+		| sed -n '/^  template:/,/^---/p' | grep -E 'helm.sh/chart|app.kubernetes.io/version'; then \
+		echo "the database pod carries the version, so every upgrade restarts the database" >&2; exit 1; fi
+	@echo "  checked: no self-modifying webhook, no shared volume in simulation mode, Harbor off until switched on, database left alone by upgrades"
 
 helm-template: ## Render the chart to stdout (override with any --set via HELM_ARGS)
 	$(HELM) template kaas $(CHART) $(HELM_ARGS)

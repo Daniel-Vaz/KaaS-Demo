@@ -42,9 +42,11 @@ spec:
       {{- include "kaas.selectorLabels" (dict "ctx" . "component" "postgres") | nindent 6 }}
   template:
     metadata:
+      # The selector's labels only. "kaas.labels" carries the chart and platform version, and a pod
+      # template that changes with every release restarts the database on every upgrade - while the old
+      # workers are handing back their jobs, which they can only do through it.
       labels:
-        {{- include "kaas.labels" . | nindent 8 }}
-        app.kubernetes.io/component: postgres
+        {{- include "kaas.selectorLabels" (dict "ctx" . "component" "postgres") | nindent 8 }}
       annotations:
         checksum/entrypoint: {{ .Files.Get "files/postgres-entrypoint.sh" | sha256sum }}
     spec:
