@@ -102,15 +102,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: azure/setup-helm@v5
-      # Mirrors `make helm-lint`, but vendors the Vault subchart first (there is no Chart.lock in
-      # the tree, so `dependency update` pulls it) - `helm template` fails without it.
-      - name: Lint and render the chart in every mode
+      # The subcharts are vendored first (there is no Chart.lock in the tree, so `dependency update`
+      # pulls them) - `helm template` fails without them.
+      - name: Lint, render and check the chart in every mode
         run: |
           helm dependency update deploy/helm/kaas
-          helm lint deploy/helm/kaas
-          helm template kaas deploy/helm/kaas --set providers=fake >/dev/null
-          helm template kaas deploy/helm/kaas --set kvm.host=10.0.0.1 --set config.clusterSSH.publicKey=x >/dev/null
-          helm template kaas deploy/helm/kaas --set kvm.mode=local --set config.clusterSSH.publicKey=x >/dev/null
+          make helm-lint
 
   tofu:
     name: OpenTofu (fmt · validate)

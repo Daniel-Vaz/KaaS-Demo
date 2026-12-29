@@ -194,6 +194,11 @@ vault:
     dev:
       enabled: true
       devRootToken: kaas-root-dev
+  # The subchart's sidecar injector, OFF because the platform does not use it. It is a webhook in front
+  # of every pod created in the management cluster, and it rewrites its own webhook object at run time -
+  # which Helm 4 refuses to overwrite, so with it on every `helm upgrade` needs `--force-conflicts`.
+  injector:
+    enabled: false
   ui:
     enabled: true
 
@@ -269,8 +274,11 @@ registry:
 
 # Passed through to the goharbor/harbor subchart when registry.harbor.enabled is true. Only the
 # settings the platform depends on are set here; everything else is upstream's default.
+#
+# There is deliberately no `enabled` here. Up to chart 0.5.0 `harbor.enabled` was the only switch that
+# worked, so an install that sets it still wins (the condition in Chart.yaml) - but a default would
+# always win too, and registry.harbor.enabled would do nothing again.
 harbor:
-  enabled: false
   expose:
     type: clusterIP
     tls:
@@ -449,6 +457,7 @@ worker:
   #
   # It is a cache, not the source of truth (Postgres is): a lost workspace is re-created and
   # re-converged. But losing it mid-cluster means re-importing state, so give it a real volume.
+  # Ignored with providers=fake, which has no OpenTofu state to keep.
   workspace:
     enabled: true
     accessMode: ReadWriteMany

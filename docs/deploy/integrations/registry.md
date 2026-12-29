@@ -144,6 +144,10 @@ make up                 # Harbor comes up with it
 On Kubernetes, set the `registry.*` values (and optionally `registry.harbor.enabled=true` to deploy
 Harbor as a chart dependency) — see [the Helm guide](../helm.md) and `deploy/helm/kaas/values.yaml`.
 
+The bundled Harbor is the Service `harbor` in the release's namespace, so `registry.url` is
+`http://harbor`. `registry.host` and `harbor.externalURL` are the address your cluster nodes reach it at,
+and `registry.password` has to match `harbor.harborAdminPassword`.
+
 ### 3. Optional: warm the cache
 
 ```bash

@@ -17,7 +17,7 @@ type: application
 # informational: `kaas.image` (templates/_helpers.tpl) resolves every image tag from it, so a
 # drifted appVersion makes `helm install` pull a platform nobody released. `make release-check`,
 # which CI runs on every PR, is what keeps them in step.
-version: 0.5.0
+version: 0.6.0
 appVersion: "0.4.0"
 
 keywords:
@@ -38,11 +38,13 @@ dependencies:
     version: "0.35.0"
     repository: https://helm.releases.hashicorp.com
     condition: vault.enabled
-  # Harbor, the container image registry (internal/registry). Gated on harbor.enabled and DEFAULT
-  # OFF, unlike Vault: Harbor is a substantial deployment (its own Postgres, Redis, registry,
+  # Harbor, the container image registry (internal/registry). Gated on registry.harbor.enabled and OFF
+  # by default, unlike Vault: Harbor is a substantial deployment (its own Postgres, Redis, registry,
   # jobservice, portal and core) and most installs will point at a registry that already exists.
   # Either way the platform only needs KAAS_REGISTRY_* to find one - see values.yaml.
   - name: harbor
     version: "1.19.5"
     repository: https://helm.goharbor.io
-    condition: harbor.enabled
+    # Helm takes the first of these that is set at all, so harbor.enabled (the only switch that worked
+    # up to chart 0.5.0) must have no default in values.yaml.
+    condition: harbor.enabled,registry.harbor.enabled

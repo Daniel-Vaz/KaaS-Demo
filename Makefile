@@ -273,6 +273,17 @@ helm-lint: ## Lint the chart and render it in every mode (fake / real-remote / r
 		&& echo "  rendered: real / kvm.mode=remote"
 	@$(HELM) template kaas $(CHART) --set kvm.mode=local --set config.clusterSSH.publicKey=x >/dev/null \
 		&& echo "  rendered: real / kvm.mode=local"
+	@# What a render that merely succeeds does not show. Charts up to 0.5.0 got all of these wrong.
+	@if $(HELM) template kaas $(CHART) | grep -q MutatingWebhookConfiguration; then \
+		echo "the chart installs a webhook that rewrites itself, which blocks every Helm 4 upgrade" >&2; exit 1; fi
+	@if $(HELM) template kaas $(CHART) --set providers=fake | grep -q ReadWriteMany; then \
+		echo "providers=fake claims a ReadWriteMany volume, which most clusters cannot provide" >&2; exit 1; fi
+	@if $(HELM) template kaas $(CHART) --set providers=fake | grep -q goharbor/; then \
+		echo "the bundled Harbor is deployed by default" >&2; exit 1; fi
+	@for s in registry.harbor.enabled harbor.enabled; do \
+		$(HELM) template kaas $(CHART) --set providers=fake --set $$s=true | grep -q goharbor/harbor-core \
+			|| { echo "$$s=true does not deploy the bundled Harbor" >&2; exit 1; }; done
+	@echo "  checked: no self-modifying webhook, no shared volume in simulation mode, Harbor off until switched on"
 
 helm-template: ## Render the chart to stdout (override with any --set via HELM_ARGS)
 	$(HELM) template kaas $(CHART) $(HELM_ARGS)

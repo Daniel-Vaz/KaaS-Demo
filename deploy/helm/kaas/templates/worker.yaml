@@ -323,13 +323,12 @@ spec:
                 path: registry-ca.crt
         {{- end }}
         - name: work
-          {{- if .Values.worker.workspace.enabled }}
+          {{- if and $real .Values.worker.workspace.enabled }}
           persistentVolumeClaim:
             claimName: {{ .Values.worker.workspace.existingClaim | default (printf "%s-work" $fullname) }}
           {{- else }}
-          # No claim: workspaces live and die with the pod. Fine for a throwaway install - Postgres
-          # is the source of truth and a lost workspace is re-created - but it means re-importing
-          # state for any cluster the pod was mid-way through.
+          # No claim: workspaces live and die with the pod. Right for providers=fake, which writes
+          # none. In real mode it means re-importing state for any cluster the pod was mid-way through.
           emptyDir: {}
           {{- end }}
         {{- if $real }}
@@ -380,13 +379,17 @@ spec:
       tolerations: {{- toYaml . | nindent 8 }}
       {{- end }}
       {{- end }}
-{{- if and .Values.worker.workspace.enabled (not .Values.worker.workspace.existingClaim) }}
+{{- if and $real .Values.worker.workspace.enabled (not .Values.worker.workspace.existingClaim) }}
 ---
 {{/*
 The per-cluster OpenTofu workspaces, SHARED by every worker replica - which is why the access mode
 defaults to ReadWriteMany. Any replica may pick up any cluster's next phase, and it needs the state
 the previous phase wrote. With a single replica RWO is fine; with more, an RWO volume would bind the
 Deployment to one node and the scheduler would stall the rest.
+
+Real mode only. providers=fake runs no OpenTofu, and most clusters' default StorageClass cannot
+provision ReadWriteMany: claiming a volume nothing writes to left both workers Pending there, and the
+install meant to work on any cluster never built one.
 */}}
 apiVersion: v1
 kind: PersistentVolumeClaim

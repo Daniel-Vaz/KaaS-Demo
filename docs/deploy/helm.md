@@ -30,7 +30,7 @@ Two ways to get the chart, and they behave identically:
 
 ```bash
 # Released - resolves its images from its own appVersion, so a version is all you give it
-helm install kaas oci://ghcr.io/daniel-vaz/kaas-demo/charts/kaas --version 0.5.0
+helm install kaas oci://ghcr.io/daniel-vaz/kaas-demo/charts/kaas --version 0.6.0
 
 # From the tree - deploys whatever the checked-out Chart.yaml's appVersion names
 helm install kaas deploy/helm/kaas
@@ -50,7 +50,7 @@ flags are the same. Pinning, per-component overrides and rollback are covered in
 counterpart of `make up-fake`, and the way to see the chart work on any cluster:
 
 ```bash
-helm install kaas oci://ghcr.io/daniel-vaz/kaas-demo/charts/kaas --version 0.5.0 \
+helm install kaas oci://ghcr.io/daniel-vaz/kaas-demo/charts/kaas --version 0.6.0 \
   --set providers=fake
 kubectl port-forward svc/kaas-web 8080:80    # → http://localhost:8080  (admin / admin)
 ```
@@ -109,7 +109,8 @@ addresses in NetBox.
 - **The worker's workspace volume must be `ReadWriteMany` with more than one replica.** It holds the
   per-cluster OpenTofu state, and any replica may pick up any cluster's next phase, so they all need to
   see it. With `ReadWriteOnce` the Deployment pins to one node and the others stall. (It's a cache, not
-  the truth - Postgres is - but losing it mid-cluster means re-importing state.)
+  the truth - Postgres is - but losing it mid-cluster means re-importing state.) `providers=fake` keeps
+  no such state, so it asks for no volume and runs on any cluster.
 - **The shell sandbox never gets the hypervisor key.** Users can break kubectl into arbitrary bash in
   there, so it holds no master key, no database URL, and no SSH key - only the bearer token the API
   authenticates with. That's why, in `remote` mode, kubectl traffic goes through the separate `socks`
