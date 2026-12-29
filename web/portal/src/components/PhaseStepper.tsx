@@ -26,9 +26,10 @@ export function PhaseStepper({ cluster }: { cluster: Cluster }) {
     );
   }
 
-  const idx = PROVISION_STEPS.indexOf(phase as Phase);
-  const active = idx < 0 ? 0 : idx;
-  const isReady = phase === 'Ready';
+  // A phase that is not on the ladder - an update, a backup, a repair - only happens to a cluster that
+  // has climbed it, so it reads as done rather than as back at the start.
+  const isReady = phase === 'Ready' || !PROVISION_STEPS.includes(phase as Phase);
+  const active = PROVISION_STEPS.indexOf(isReady ? 'Ready' : (phase as Phase));
 
   return (
     <Stepper
