@@ -38,6 +38,15 @@ const (
 // Terminal reports whether the phase is an end state the reconciler leaves alone.
 func (p Phase) Terminal() bool { return p == PhaseDeleted || p == PhaseFailed }
 
+// Serving reports whether a cluster in this phase can be used from the portal: its live pages, the
+// terminal, the in-cluster UIs. A backup counts as well as Ready, because an online snapshot stops
+// nothing on the cluster - without it, every page of a healthy cluster closed whenever one was taken.
+// Renewing certificates and defragmenting etcd do not count: both interrupt the control plane.
+//
+// This is only about using what runs INSIDE a cluster. Whatever changes the cluster itself, or
+// schedules work on it, asks for PhaseReady.
+func (p Phase) Serving() bool { return p == PhaseReady || p == PhaseSnapshottingEtcd }
+
 // Role is a node's role in the cluster.
 type Role string
 

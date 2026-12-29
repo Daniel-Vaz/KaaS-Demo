@@ -131,9 +131,9 @@ type Page struct {
 }
 
 // Enabled reports whether the cluster can serve audit events. Audit logging is baked into every
-// control plane at bootstrap, so the only gate is that the cluster is Ready (its apiserver reachable).
+// control plane at bootstrap, so the only gate is that the cluster is serving (its apiserver reachable).
 // A cluster provisioned before audit was enabled simply returns an empty page - not an error.
-func Enabled(c *domain.Cluster) bool { return c.Phase == domain.PhaseReady }
+func Enabled(c *domain.Cluster) bool { return c.Phase.Serving() }
 
 // Querier reads audit events from a Ready cluster given its admin kubeconfig. Every call is
 // per-request; a transient failure is a normal error the API surfaces, never fatal.

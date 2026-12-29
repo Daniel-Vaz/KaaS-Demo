@@ -78,6 +78,9 @@ A snapshot is the entire cluster's secrets in plaintext plus the CA private key,
 it reaches the store, exposed through **no API surface** (there is no download button), and verified on
 capture - an unverifiable snapshot is never stored, because a corrupt backup is worse than none.
 
+Nothing on the cluster stops for a backup, so its pages, the terminal and the in-cluster UIs stay open
+while one runs.
+
 ## Certificate rotation
 
 kubeadm control-plane certificates expire about a year after issuance. A Ready, idle cluster is never

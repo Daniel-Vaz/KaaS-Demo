@@ -921,7 +921,7 @@ func (s *Server) getStorageApps(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, storageAppsMeta{
 		Enabled: s.app.StorageUIEnabled(c),
-		Ready:   c.Phase == domain.PhaseReady,
+		Ready:   c.Phase.Serving(),
 		Apps:    s.app.TunnelApps(tunnel.SurfaceStorage),
 	})
 }
@@ -1169,7 +1169,7 @@ func (s *Server) getMonitoringTabs(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, monitoringMeta{
 		Enabled:      monitoring.Enabled(c),
-		Ready:        c.Phase == domain.PhaseReady,
+		Ready:        c.Phase.Serving(),
 		Tabs:         s.app.MonitoringTabs(),
 		Ranges:       monitoring.Ranges,
 		DefaultRange: monitoring.DefaultRange,
@@ -1250,7 +1250,7 @@ func (s *Server) getSecurityMeta(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, securityMeta{
 		Enabled: security.Enabled(c),
-		Ready:   c.Phase == domain.PhaseReady,
+		Ready:   c.Phase.Serving(),
 		Kinds:   s.app.SecurityKinds(),
 	})
 }

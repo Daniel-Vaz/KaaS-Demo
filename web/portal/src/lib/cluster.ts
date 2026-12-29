@@ -81,9 +81,10 @@ export function activeClusters(list: Cluster[]): Cluster[] {
 // Mirrors the reconciler's PhaseReady -> PhaseUpdating -> PhaseReady loop (internal/reconcile
 // reconcileOne): an add-on edit or worker scale bumps the generation and moves a Ready cluster
 // through Updating without ever tearing down the control plane, unlike initial bring-up (Pending
-// through InstallingAddons) where there is no cluster to reach yet.
+// through InstallingAddons) where there is no cluster to reach yet. A periodic backup counts too: it
+// stops nothing on the cluster, and the API serves live data during one (domain.Phase.Serving).
 export function clusterUsable(c: Cluster): boolean {
-  return c.phase === 'Ready' || c.phase === 'Updating';
+  return c.phase === 'Ready' || c.phase === 'Updating' || c.phase === 'SnapshottingEtcd';
 }
 
 // ---- infrastructure providers ----

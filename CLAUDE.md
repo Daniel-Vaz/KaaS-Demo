@@ -241,8 +241,9 @@ The **Storage page** (`internal/kube/storage.go`; the portal's Storage nav item,
 PersistentVolumeClaims and StorageClasses are **core Kubernetes objects**: same `kubectl get -o json`,
 same cluster, same transport. It is also where the platform's default storage becomes visible - the
 `longhorn` StorageClass every cluster ships with, and an "Open UI" link to Longhorn's own console
-through the tunnel seam (see *Default storage*). So it needs **no add-on** (unlike Monitoring/Security) and gates only on
-Ready. Two tabs, both with the cluster/namespace pickers: **Claims** (per-PVC Overview - binding
+through the tunnel seam (see *Default storage*). So it needs **no add-on** (unlike Monitoring/Security)
+and gates only on `Phase.Serving` (Ready, or being backed up - see *Periodic control-plane backups*).
+Two tabs, both with the cluster/namespace pickers: **Claims** (per-PVC Overview - binding
 state, capacity granted vs. requested, the bound PersistentVolume, the pods mounting it - plus Events
 and YAML) and **StorageClasses** (details + YAML; cluster-scoped, so the namespace picker hides). It is
 entirely **read-only** and view-scoped, and notably takes **no** admin-kubeconfig shortcut: a read-role
@@ -338,8 +339,8 @@ pays for `kubectl`. The cache is keyed on cluster ID alone (an audit window is c
 state read with the admin kubeconfig for everyone; tenancy is enforced before the querier) and is
 per-replica in-process, which is fine - a miss just re-reads. A read where **every** apiserver failed
 is an error, not an empty page, so it is never cached; a stale window is served over a transient
-failure rather than blanking the feed. Gates only on **Ready** (no add-on gate - a pre-audit cluster just returns an empty
-feed). View-scoped, and the query runs with the cluster **admin** kubeconfig server-side (reading the
+failure rather than blanking the feed. Gates only on `Phase.Serving` (no add-on gate - a pre-audit
+cluster just returns an empty feed). View-scoped, and the query runs with the cluster **admin** kubeconfig server-side (reading the
 apiserver pod's log isn't something the `view` role grants). Two deliberate shortcuts in the repo's
 style: the apiserver logs audit to its own stdout rather than a real sink (**production** ships to
 Loki/ELK/a webhook), and the read uses the admin kubeconfig rather than a scoped token. The curated

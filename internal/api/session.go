@@ -39,7 +39,7 @@ func (s *Server) ResolveActor(r *http.Request) *domain.User { return s.resolveAc
 // RunShellSession serves one interactive cluster-terminal session on term. c must already have
 // passed the view-scoped access check.
 func (s *Server) RunShellSession(ctx context.Context, actor *domain.User, c *domain.Cluster, term shell.Conn) (websocket.StatusCode, string) {
-	if c.Phase != domain.PhaseReady {
+	if !c.Phase.Serving() {
 		shell.WriteError(term, fmt.Sprintf("cluster %q is not Ready (phase %s) - the shell opens once it is Ready", c.Name, c.Phase))
 		return websocket.StatusPolicyViolation, "not ready"
 	}

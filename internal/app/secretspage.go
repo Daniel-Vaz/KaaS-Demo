@@ -50,14 +50,14 @@ func (a *App) ConfigMapManifest(ctx context.Context, actor *domain.User, id stri
 // --- Secrets (admin kubeconfig server-side; redacted metadata only) ---
 
 // secretRead resolves a cluster for a read-only Secret query: view access (owner, admin, or any
-// group-mate), the cluster must be Ready, and it returns the cluster ADMIN kubeconfig - the `view`
+// group-mate), the cluster must be serving, and it returns the cluster ADMIN kubeconfig - the `view`
 // role can't read Secrets, so the platform reads them itself and returns only redacted metadata.
 func (a *App) secretRead(actor *domain.User, id string) (*domain.Cluster, []byte, error) {
 	c, err := a.authorizeCluster(actor, id)
 	if err != nil {
 		return nil, nil, err
 	}
-	if c.Phase != domain.PhaseReady {
+	if !c.Phase.Serving() {
 		return nil, nil, ErrClusterNotReady
 	}
 	kc, err := a.openSecret(id, domain.SecretKubeconfig)
@@ -111,14 +111,14 @@ type VaultSession struct {
 // VaultSession mints the handoff. View-scoped: any group-mate who can see the cluster can browse its
 // Vault path, and Vault itself enforces read vs. write (the token carries the read policy for a
 // read-role member, the write policy for a writer/owner, the admin policy for a platform admin) - the
-// same read/write split the portal resolves, mirrored into Vault. Requires the cluster to be Ready and
-// its Vault path provisioned (VaultWired).
+// same read/write split the portal resolves, mirrored into Vault. Requires the cluster to be serving
+// and its Vault path provisioned (VaultWired).
 func (a *App) VaultSession(ctx context.Context, actor *domain.User, id string) (*VaultSession, error) {
 	c, err := a.authorizeCluster(actor, id)
 	if err != nil {
 		return nil, err
 	}
-	if c.Phase != domain.PhaseReady {
+	if !c.Phase.Serving() {
 		return nil, ErrClusterNotReady
 	}
 	if !c.VaultWired {

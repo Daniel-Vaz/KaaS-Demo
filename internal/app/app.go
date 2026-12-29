@@ -1769,14 +1769,14 @@ func (a *App) Health(actor *domain.User, id string) (*domain.HealthSnapshot, err
 
 // --- Workloads (request-driven kube query seam; see internal/kube) -----------
 
-// ErrClusterNotReady is returned by the workload and storage methods when a cluster exists and is
-// visible to the actor but hasn't reached Ready yet - there is no kubeconfig / reachable API server
-// to query. The API maps it to 409 Conflict. Worded for every page that shares it, not just
-// Workloads.
+// ErrClusterNotReady is returned by the live-data methods when a cluster exists and is visible to the
+// actor but is not serving (see domain.Phase.Serving) - it has no kubeconfig yet, or the platform is
+// working on it in a way that can interrupt its API server. The API maps it to 409 Conflict. Worded
+// for every page that shares it, not just Workloads.
 var ErrClusterNotReady = errors.New("cluster is not Ready - live cluster data is available once it is Ready")
 
 // workloadRead resolves a cluster for a read-only workloads query: view access (owner, admin, or any
-// group-mate), the cluster must be Ready, and returns a per-user kubeconfig carrying the actor's own
+// group-mate), the cluster must be serving, and returns a per-user kubeconfig carrying the actor's own
 // identity and role (a read-role group-mate gets a reader cert → the `view` RBAC; see
 // userClusterKubeconfig).
 func (a *App) workloadRead(ctx context.Context, actor *domain.User, id string) (*domain.Cluster, []byte, error) {
@@ -1784,7 +1784,7 @@ func (a *App) workloadRead(ctx context.Context, actor *domain.User, id string) (
 	if err != nil {
 		return nil, nil, err
 	}
-	if c.Phase != domain.PhaseReady {
+	if !c.Phase.Serving() {
 		return nil, nil, ErrClusterNotReady
 	}
 	kc, _, _, err := a.userClusterKubeconfig(ctx, actor, c)
@@ -1847,7 +1847,7 @@ func (a *App) ScaleWorkload(ctx context.Context, actor *domain.User, id string, 
 	if err != nil {
 		return err
 	}
-	if c.Phase != domain.PhaseReady {
+	if !c.Phase.Serving() {
 		return ErrClusterNotReady
 	}
 	kc, _, _, err := a.userClusterKubeconfig(ctx, actor, c)
@@ -2037,7 +2037,7 @@ var ErrMonitoringNotEnabled = errors.New("monitoring is not enabled for this clu
 func (a *App) MonitoringTabs() []monitoring.TabMeta { return monitoring.TabMetas() }
 
 // Monitoring resolves one Monitoring tab's panels for a cluster. View access is enough (owner,
-// admin, or any group-mate); the cluster must be Ready and have the monitoring stack installed. It
+// admin, or any group-mate); the cluster must be serving and have the monitoring stack installed. It
 // queries with the cluster ADMIN kubeconfig server-side - read-only aggregate telemetry with no
 // secret exposure (see internal/monitoring) - regardless of the actor's role. window is the
 // time-range picker's selection ("5m"…"12h"); it governs range panels and defaults for an empty or
@@ -2047,7 +2047,7 @@ func (a *App) Monitoring(ctx context.Context, actor *domain.User, id, tab, windo
 	if err != nil {
 		return nil, err
 	}
-	if c.Phase != domain.PhaseReady {
+	if !c.Phase.Serving() {
 		return nil, ErrClusterNotReady
 	}
 	if !monitoring.Enabled(c) {
@@ -2074,7 +2074,7 @@ func (a *App) TunnelApps(surface string) []tunnel.App { return tunnel.AppsFor(su
 var ErrStorageUINotEnabled = errors.New("the storage UI needs the longhorn add-on installed on this cluster")
 
 // ServeTunnel reverse-proxies one HTTP request to a cluster's in-cluster monitoring UI
-// (Grafana/Prometheus/Alertmanager). The cluster must be Ready with the monitoring stack installed,
+// (Grafana/Prometheus/Alertmanager). The cluster must be serving, with the monitoring stack installed,
 // and it proxies with the cluster ADMIN kubeconfig server-side (the `view` role can't reach the
 // service proxy; see internal/tunnel).
 //
@@ -2099,7 +2099,7 @@ func (a *App) ServeTunnel(w http.ResponseWriter, r *http.Request, actor *domain.
 	if err != nil {
 		return err
 	}
-	if c.Phase != domain.PhaseReady {
+	if !c.Phase.Serving() {
 		return ErrClusterNotReady
 	}
 	// Each app is gated on the add-on that actually deploys it - the monitoring trio on
@@ -2149,7 +2149,7 @@ var ErrSecurityNotEnabled = errors.New("security scanning is not enabled for thi
 func (a *App) SecurityKinds() []security.KindMeta { return security.KindMetas() }
 
 // securityRead resolves a cluster for a read-only security query: view access (owner, admin, or any
-// group-mate), the cluster must be Ready and have the Trivy Operator add-on installed, and it returns
+// group-mate), the cluster must be serving and have the Trivy Operator add-on installed, and it returns
 // the ADMIN kubeconfig - the report CRDs live in Trivy's API group, which the built-in `view` role a
 // read-role member holds does not cover (see internal/security). The data is read-only
 // security-posture metadata; production would mint an RBAC-scoped read token instead.
@@ -2158,7 +2158,7 @@ func (a *App) securityRead(actor *domain.User, id string) (*domain.Cluster, []by
 	if err != nil {
 		return nil, nil, err
 	}
-	if c.Phase != domain.PhaseReady {
+	if !c.Phase.Serving() {
 		return nil, nil, ErrClusterNotReady
 	}
 	if !security.Enabled(c) {
@@ -2201,7 +2201,7 @@ func (a *App) SecurityReport(ctx context.Context, actor *domain.User, id string,
 // --- Audit (request-driven API-server audit query seam; see internal/audit) ---
 
 // auditRead resolves a cluster for a read-only audit query: view access (owner, admin, or any
-// group-mate) and the cluster must be Ready, and it returns the ADMIN kubeconfig - reading the
+// group-mate) and the cluster must be serving, and it returns the ADMIN kubeconfig - reading the
 // kube-apiserver pod's log is not something the built-in `view` role grants (see internal/audit).
 // Unlike securityRead there is no add-on gate: audit is baked into every control plane at bootstrap,
 // so a Ready cluster is always audit-capable (a pre-audit cluster just returns an empty page).
@@ -2210,7 +2210,7 @@ func (a *App) auditRead(actor *domain.User, id string) (*domain.Cluster, []byte,
 	if err != nil {
 		return nil, nil, err
 	}
-	if c.Phase != domain.PhaseReady {
+	if !c.Phase.Serving() {
 		return nil, nil, ErrClusterNotReady
 	}
 	kc, err := a.openSecret(id, domain.SecretKubeconfig)

@@ -34,7 +34,8 @@ light/dark theme toggle, and your account menu.
 | **Administration** *(admin only)* | Accounts, groups, and quota. [→ Admin](account-and-admin.md) |
 
 Most of these pages start with a **cluster picker** (and, where it applies, a namespace picker), so
-you choose which Ready cluster to inspect. They only work once a cluster is `Ready`.
+you choose which Ready cluster to inspect. They only work once a cluster is `Ready`, and stay open
+while it is being backed up.
 
 ## Live, without reloading
 
