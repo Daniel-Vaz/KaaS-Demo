@@ -1349,7 +1349,7 @@ the source (Dependabot tracks it) and the chart's `postgres.image` mirrors it, e
 `deploy/helm/kaas/files/postgres-entrypoint.sh`, which migrates the volume's older-major data on the
 next start (operator guide: [`docs/deploy/postgres-upgrades.md`](docs/deploy/postgres-upgrades.md)).
 It lives in the chart because Helm reads only files inside its chart; Compose mounts it from there,
-so there is one script. Five things are load-bearing:
+so there is one script. Six things are load-bearing:
 
 - **Never initialise an empty database beside data.** An empty store is not a blank slate here: orphan
   GC reads "no cluster rows" as "every VM is an orphan" and destroys the estate. The official 18+
@@ -1371,6 +1371,10 @@ so there is one script. Five things are load-bearing:
   written after the rename: "every source marked, no copy" is a state the scan refuses.
 - **Chart upgrades take `--reset-then-reuse-values`.** `--reuse-values` keeps the *outgoing* chart's
   defaults, so a new `postgres.image` would never reach an existing install.
+- **Only its own image or settings may restart the database.** Its pod carries the selector's labels and
+  not the chart's version. With that on it, every chart release restarted PostgreSQL in the same moment
+  as it stopped the first old worker, which then could not record the jobs it handed back - and their
+  clusters stayed locked until River gave those jobs up. `make helm-lint` checks it.
 
 *Production would* run a managed PostgreSQL (`postgres.enabled=false`) and upgrade it with
 `pg_upgrade --link` or logical replication in a planned window.

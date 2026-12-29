@@ -127,6 +127,9 @@ addresses in NetBox.
   the previous chart's *defaults*, so a new chart's `postgres.image` (or any other new default) never
   arrives. A new PostgreSQL major is otherwise safe to take: the pod migrates its data on the next
   start - see [Upgrading PostgreSQL](postgres-upgrades.md).
+- **An upgrade leaves the database running** unless the database's own image or settings change. If they
+  do, upgrade while no cluster is being created or changed: a worker that is stopped while the database
+  is away cannot hand back its work, and that cluster then ignores changes for about 20 minutes.
 - **Setting `image.tag` overrides `appVersion` for all five images.** That is the rollback / local-build
   path, not the everyday one - a released chart already names the platform it was tested against. To
   move a single component (a hotfix), use `image.tags.<component>` instead. See

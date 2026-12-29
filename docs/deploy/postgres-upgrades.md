@@ -15,7 +15,9 @@ major only edits the compose file, so it stays red until `values.yaml` moves wit
 ## Moving to a new major
 
 1. Change the tag in **both** files (or take Dependabot's PR and add the `values.yaml` line).
-2. Roll it out:
+2. Roll it out while no cluster is being created or changed. The database is away while it migrates, and
+   a worker that is stopped meanwhile cannot hand back its work: that cluster then ignores changes for
+   about 20 minutes.
    - **Compose:** `make up` (or `make rebuild`) recreates the `postgres` container on the new image.
    - **Helm:** `helm upgrade kaas <chart> --version <new> --reset-then-reuse-values` (Helm 3.14+).
      Plain `--reuse-values` keeps the *previous chart's* `postgres.image`, so the new major never
