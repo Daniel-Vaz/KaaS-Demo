@@ -32,7 +32,11 @@ type Store struct {
 // connection with backoff so startup is order-independent under compose (the api can come
 // up before Postgres is accepting connections).
 func New(ctx context.Context, dsn, migrationsDir string) (*Store, error) {
-	pool, err := pgxpool.New(ctx, dsn)
+	cfg, err := poolConfig(dsn)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: connect: %w", err)
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: connect: %w", err)
 	}
@@ -45,6 +49,22 @@ func New(ctx context.Context, dsn, migrationsDir string) (*Store, error) {
 		return nil, err
 	}
 	return &Store{pool: pool}, nil
+}
+
+// connectTimeout bounds a single attempt to connect; a connect_timeout in the DSN overrides it. The
+// driver's own limit is two minutes, longer than pingWithRetry waits in all and than the API's liveness
+// probe allows: a new pod whose first packets got lost sat on that one attempt until it was killed.
+const connectTimeout = 10 * time.Second
+
+func poolConfig(dsn string) (*pgxpool.Config, error) {
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.ConnConfig.ConnectTimeout == 0 {
+		cfg.ConnConfig.ConnectTimeout = connectTimeout
+	}
+	return cfg, nil
 }
 
 // pingWithRetry pings until it succeeds or maxWait elapses, so a not-yet-ready database

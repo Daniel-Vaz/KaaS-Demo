@@ -19,7 +19,7 @@ Two rules worth stating up front:
 |---|---|---|
 | `KAAS_ADDR` | `:8080` | API listen address inside the container (the portal proxies to it) |
 | `KAAS_SECRET_KEY` | ephemeral | Source of the AES-256 secret key **and** the session-cookie signing key. Set a stable value |
-| `DATABASE_URL` | unset | Postgres DSN. Unset → in-memory store + tick loop; set → Postgres + River durable queue |
+| `DATABASE_URL` | unset | Postgres DSN. Unset → in-memory store + tick loop; set → Postgres + River durable queue. Each attempt to connect gets 10s, unless the DSN sets a `connect_timeout` |
 | `KAAS_MIGRATIONS_DIR` | `migrations` | Application migrations directory |
 | `KAAS_DISABLE_RECONCILER` | unset | `1` = this process does not reconcile (set on the API in real mode) |
 | `KAAS_SEED_DEMO` | unset | `1` = the worker seeds one demo cluster (owned by admin) and logs it to Ready |
